@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="aes-gcm-siv-rattle: a tag that starts the counter of a block of bytes, and a check mark, between brackets">
+  <rect width="128" height="128" rx="28" fill="#16213a"/>
+  <g fill="none" stroke="#4f6fa8" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M26 34 H16 V94 H26"/>
+    <path d="M102 34 H112 V94 H102"/>
+  </g>
+  <path d="M32 24 H40 L46 30 V62 H32 Z" fill="none" stroke="#7fa7ff" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M50 43 H56" fill="none" stroke="#7fa7ff" stroke-width="4" stroke-linecap="round"/>
+  <path d="M54 37 L60 43 L54 49" fill="none" stroke="#7fa7ff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <g fill="#7fa7ff">
+    <rect x="66" y="24" width="10" height="10" rx="2"/>
+    <rect x="80" y="24" width="10" height="10" rx="2"/>
+    <rect x="66" y="38" width="10" height="10" rx="2"/>
+    <rect x="80" y="38" width="10" height="10" rx="2"/>
+    <rect x="66" y="52" width="10" height="10" rx="2"/>
+    <rect x="80" y="52" width="10" height="10" rx="2"/>
+  </g>
+  <path d="M50 84 L60 95 L80 73" fill="none" stroke="#5fe3a1" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

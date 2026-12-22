@@ -1,0 +1,75 @@
+// Copyright 2026 The aes-gcm-siv-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The keys of a message, which section 4 of RFC 8452 derives from the key-generating key and the nonce.
+
+ghost { from Rattle.aes_core.specs use Holds, encrypt };
+ghost { from Rattle.core.specs.Numbers.Bits use little_endian };
+ghost { from native.List use take };
+ghost { from std.List use ◌++◌ };
+ghost { use Rattle.ghash.specs as ghash };
+
+use crate::SIV_KEY;
+use crate::polyval::mulx;
+use aes_core::{AES_KEY, AES_encrypt, AES_set_encrypt_key};
+use ghash::{GHASH_KEY, GHASH_init};
+
+/// The key of POLYVAL, ready for GHASH as appendix A of RFC 8452 has it, and the AES key of the message
+pub(crate) fn derive(key: &SIV_KEY, nonce: &[u8; 12]) -> (GHASH_KEY, AES_KEY)
+    ensures {
+        (k : List ℕ) → specs.Holds k key.now →
+          ghash.Holds (specs.mulX_GHASH (specs.byte_reverse (specs.mac_key k nonce.now))) result.0.rows
+          × Holds (specs.enc_key k nonce.now) result.1.rd_key result.1.rounds
+    }
+{
+    let mac = join8(&half(&key.aes, nonce, 0), &half(&key.aes, nonce, 1));
+    let h = mulx(u128::from_be_bytes(u128::from_le_bytes(mac).to_be_bytes())).to_be_bytes();
+    let mut enc = AES_KEY::new();
+    if key.wide {
+        let low = join8(&half(&key.aes, nonce, 2), &half(&key.aes, nonce, 3));
+        let high = join8(&half(&key.aes, nonce, 4), &half(&key.aes, nonce, 5));
+        AES_set_encrypt_key(&join16(&low, &high), 256, &mut enc);
+    } else {
+        AES_set_encrypt_key(&join8(&half(&key.aes, nonce, 2), &half(&key.aes, nonce, 3)), 128, &mut enc);
+    }
+    (GHASH_init(&h), enc)
+}
+
+/// The first 8 bytes of AES of the block with the counter `i` and the nonce
+fn half(aes: &AES_KEY, nonce: &[u8; 12], i: u32) -> [u8; 8]
+    ensures {
+        (k : List ℕ) → Holds k aes.now.rd_key aes.now.rounds →
+          result ≡ take 8 (encrypt k (little_endian 4 i ++ nonce.now))
+    }
+{
+    let mut block = [0; 16];
+    let (front, back) = block.split_at_mut(4);
+    front.copy_from_slice(&i.to_le_bytes());
+    back.copy_from_slice(nonce);
+    let out = AES_encrypt(&block, aes);
+    let mut first = [0; 8];
+    first.copy_from_slice(out.split_at(8).0);
+    first
+}
+
+/// Two halves of a block, one after the other
+fn join8(a: &[u8; 8], b: &[u8; 8]) -> [u8; 16]
+    ensures { result ≡ a.now ++ b.now }
+{
+    let mut out = [0; 16];
+    let (front, back) = out.split_at_mut(8);
+    front.copy_from_slice(a);
+    back.copy_from_slice(b);
+    out
+}
+
+/// Two blocks, one after the other
+fn join16(a: &[u8; 16], b: &[u8; 16]) -> [u8; 32]
+    ensures { result ≡ a.now ++ b.now }
+{
+    let mut out = [0; 32];
+    let (front, back) = out.split_at_mut(16);
+    front.copy_from_slice(a);
+    back.copy_from_slice(b);
+    out
+}

@@ -1,0 +1,28 @@
+-- Copyright 2026 The openssl-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- AES in the counter mode of RFC 8452, section 4, for any block cipher: the first 32 bits of a counter block are a
+-- number, the least significant byte first, that goes up by 1 with each block and wraps around. The other 96 bits stay.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌^◌
+from Rattle.aes_core.specs.Fips use sum
+from Rattle.core.specs.Numbers.Bits use little_endian, of_little_endian
+from native.List use drop, length, take
+from std.List use List, [], ◌++◌
+
+-- Counter block j after `first`, which has 16 bytes. As a number, the least significant byte first, its 96 high bits
+-- are those of `first`, and its 32 low bits are those of `first` plus j, modulo 2^32.
+abbrev pub counter : List ℕ → ℕ → List ℕ
+counter first j =
+    little_endian 16 (of_little_endian first / 2 ^ 32 * 2 ^ 32 + (of_little_endian first + j) % 2 ^ 32)
+
+-- The first n blocks of `input`, from counter block j on, each added to the cipher of its counter block. The last one
+-- may be short.
+unfoldable pub blocks : (List ℕ → List ℕ) → List ℕ → ℕ → ℕ → List ℕ → List ℕ
+blocks CIPH first zero j input = []
+blocks CIPH first (suc n) j input =
+    sum (take 16 input) (CIPH (counter first j)) ++ blocks CIPH first n (suc j) (drop 16 input)
+
+-- The counter mode, from counter block `first` on
+abbrev pub ctr : (List ℕ → List ℕ) → List ℕ → List ℕ → List ℕ
+ctr CIPH first input = blocks CIPH first ((length input + 15) / 16) 0 input

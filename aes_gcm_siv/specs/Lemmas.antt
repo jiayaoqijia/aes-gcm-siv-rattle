@@ -1,0 +1,162 @@
+-- Copyright 2026 The aes-gcm-siv-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Laws for callers: AES with a key of 16 or 32 bytes gives blocks of 16 bytes, and what `seal` gives, `unseal` takes
+-- back.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.aes_core.specs.Fips use Nk, Nr, cipher, encrypt, key_expansion, rcon, round_key, sbox, schedule, shift_rows,
+    sum, temp
+from Rattle.aes_gcm_siv.specs.Crate use KeySize, crypt, fits_open, fits_seal, opened, seal, tag, unseal
+from Rattle.core.specs.Numbers.Bits use little_endian
+from Rattle.gcm_siv.specs.Rfc use derived, enc_key, same
+from Rattle.siv_ctr.specs.Law use ctr-undoes
+from native.Bool use eqb, leb, ltb
+from native.List use
+    drop, drop_left, get_or, get_or-append, get_or-append_right, length, length-append, length-drop, length-map,
+    length-take, take, take_left
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], map, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Blocks of 16 bytes
+
+sum-same : (s k : List ℕ) → length s ≤ length k → length (sum s k) ≡ length s
+unfolding sum
+sum-same [] k fits = refl
+sum-same (x ∷ s) [] fits = absurd (omega fits)
+sum-same (x ∷ s) (y ∷ k) fits = ap suc (sum-same s k (omega fits))
+
+cond-four : (b : Bool) (x y : List ℕ) → length x ≡ 4 → length y ≡ 4 → length (cond b x y) ≡ 4
+cond-four true x y one two = one
+cond-four false x y one two = two
+
+cond-when : (b : Bool) (x y : List ℕ) → (b ≡ true → length x ≡ 4) → (b ≡ false → length y ≡ 4)
+    → length (cond b x y) ≡ 4
+cond-when true x y one two = one refl
+cond-when false x y one two = two refl
+
+temp-four : (n : ℕ) (w : List (List ℕ)) (i : ℕ) → length (get_or w (i - 1) []) ≡ 4 → length (temp n w i) ≡ 4
+unfolding temp
+temp-four n w i four =
+    let a : List ℕ = get_or w (i - 1) [] in
+    let rot : length (drop 1 a ++ take 1 a) ≡ 4 =
+      length-append (drop 1 a) (take 1 a) ∙ omega (length-drop 1 a, length-take 1 a, four) in
+      cond-four (eqb (i % n) 0) (sum (map sbox (drop 1 a ++ take 1 a)) (rcon (i / n)))
+        (cond (ltb 6 n && eqb (i % n) 4) (map sbox a) a)
+        (sum-same (map sbox (drop 1 a ++ take 1 a)) (rcon (i / n)) (omega (length-map (drop 1 a ++ take 1 a) sbox, rot))
+          ∙ length-map (drop 1 a ++ take 1 a) sbox ∙ rot)
+        (cond-four (ltb 6 n && eqb (i % n) 4) (map sbox a) a (length-map a sbox ∙ four) four)
+
+length-key_expansion : (n : ℕ) (key : List ℕ) (i : ℕ) → length (key_expansion n key i) ≡ i
+unfolding key_expansion
+length-key_expansion n key zero = refl
+length-key_expansion n key (suc i) =
+    length-append (key_expansion n key i) _ ∙ omega (length-key_expansion n key i)
+
+-- Each word of the schedule has 4 bytes.
+word-four : (n : ℕ) (key : List ℕ) → 1 ≤ n → length key ≡ 4 * n → (i j : ℕ) → j < i
+    → length (get_or (key_expansion n key i) j []) ≡ 4
+unfolding key_expansion
+word-four n key one size zero j lt = absurd (omega lt)
+word-four n key one size (suc i) j lt =
+    let w : List (List ℕ) = key_expansion n key i in
+    let x : List ℕ = cond (ltb i n) (take 4 (drop (4 * i) key)) (sum (get_or w (i - n) []) (temp n w i)) in
+    let unf : key_expansion n key (suc i) ≡ w ++ [ x ] = refl in
+    let lw : length w ≡ i = length-key_expansion n key i in
+    let cases : (j < i) ⊎ (i ≡ j) = omega in
+      elim cases [
+        | inl before ↦
+            ap (λ l. length (get_or l j [])) unf ∙ ap length (get_or-append w [ x ] [] j (omega (lw, before)))
+            ∙ word-four n key one size i j before
+        | inr here ↦
+            ap (λ l. length (get_or l j [])) unf ∙ ap length (get_or-append_right w [ x ] [] j (omega (lw, here)))
+            ∙ ap (λ k. length (get_or [ x ] k [])) (let at : j - length w ≡ 0 = omega (lw, here) in at)
+            ∙ cond-when (ltb i n) _ _
+                (λ early. length-take 4 (drop (4 * i) key) ∙ grind (length-drop (4 * i) key, size, early))
+                (λ late.
+                  let older : i - n < i = grind (late, one) in
+                  let last : i - 1 < i = grind (late, one) in
+                  let a = word-four n key one size i (i - n) older in
+                  let b = temp-four n w i (word-four n key one size i (i - 1) last) in
+                    grind (late, sum-same (get_or w (i - n) []) (temp n w i) (omega (a, b)), a))
+      ]
+
+-- AES with a key of 16 or 32 bytes gives 16 bytes.
+pub encrypt-length : (k : List ℕ) → (length k ≡ 16) ⊎ (length k ≡ 32) → (x : List ℕ) → length (encrypt k x) ≡ 16
+unfolding cipher shift_rows
+encrypt-length k size x =
+    let n : ℕ = Nk k in
+    let fits : (1 ≤ n) × (length k ≡ 4 * n) = elim size [ | inl s ↦ (grind (s), grind (s)) | inr s ↦ (grind (s), grind (s)) ] in
+    let r : ℕ = Nr k in
+    let total : ℕ = 4 * (r + 1) in
+    let w = key_expansion n k total in
+    let four = word-four n k fits.0 fits.1 total in
+    let a0 : List ℕ = get_or w (4 * r) [] in
+    let a1 : List ℕ = get_or w (4 * r + 1) [] in
+    let a2 : List ℕ = get_or w (4 * r + 2) [] in
+    let a3 : List ℕ = get_or w (4 * r + 3) [] in
+    let key : length (round_key (schedule k) r) ≡ 16 =
+      omega (length-append (a0 ++ a1 ++ a2) a3, length-append (a0 ++ a1) a2, length-append a0 a1,
+        four (4 * r) omega, four (4 * r + 1) omega, four (4 * r + 2) omega, four (4 * r + 3) omega)
+    in sum-same _ (round_key (schedule k) r) (omega key)
+
+-- The key that encrypts has as many bytes as the key that makes it.
+length-derived : (K N : List ℕ) → ((x : List ℕ) → length (encrypt K x) ≡ 16) → (i n : ℕ)
+    → length (derived (encrypt K) N i n) ≡ 8 * n
+unfolding derived
+length-derived K N blocks i zero = refl
+length-derived K N blocks i (suc n) =
+    let x : List ℕ = encrypt K (little_endian 4 i ++ N) in
+      length-append (take 8 x) _
+      ∙ omega (length-take 8 x, blocks (little_endian 4 i ++ N), length-derived K N blocks (suc i) n)
+
+pub enc_key-size : (K N : List ℕ) → KeySize K → (length (enc_key K N) ≡ 16) ⊎ (length (enc_key K N) ≡ 32)
+enc_key-size K N size =
+    let blocks = encrypt-length K size in
+    elim size [
+      | inl s ↦ inl (length-derived K N blocks 2 (length K / 8) ∙ grind (s))
+      | inr s ↦ inr (length-derived K N blocks 2 (length K / 8) ∙ grind (s))
+    ]
+
+-- A tag has 16 bytes, and decryption is encryption once more.
+pub length-tag : (K N A P : List ℕ) → KeySize K → length (tag K N A P) ≡ 16
+length-tag K N A P size = encrypt-length (enc_key K N) (enc_key-size K N size) _
+
+pub crypt-twice : (K N T P : List ℕ) → KeySize K
+    → (length (crypt K N T P) ≡ length P) × (crypt K N T (crypt K N T P) ≡ P)
+crypt-twice K N T P size = ctr-undoes _ (encrypt-length (enc_key K N) (enc_key-size K N size)) _ P
+
+same-self : (l : List ℕ) → same l l ≡ true
+unfolding same
+same-self [] = refl
+same-self (x ∷ l) = grind_qf (same-self l)
+
+-- What was sealed opens, if the text and the additional data are short enough.
+pub unseal-seal : (key nonce aad plaintext : List ℕ) → KeySize key → fits_seal plaintext aad ≡ true
+    → unseal key nonce aad (seal key nonce aad plaintext) ≡ some plaintext
+unseal-seal key nonce aad p size short =
+    let T : List ℕ = tag key nonce aad p in
+    let C : List ℕ = crypt key nonce T p in
+    let twice = crypt-twice key nonce T p size in
+    let lt : length T ≡ 16 = length-tag key nonce aad p size in
+    let ls : length (C ++ T) ≡ length C + 16 = length-append C T ∙ ap (λ n. length C + n) lt in
+    let cut : length (C ++ T) - 16 ≡ length C = omega only (ls) in
+    let long : ltb (length (C ++ T)) 16 ≡ false = grind only (ls) in
+    let front : take (length (C ++ T) - 16) (C ++ T) ≡ C = ap (λ n. take n (C ++ T)) cut ∙ take_left C T in
+    let back : drop (length (C ++ T) - 16) (C ++ T) ≡ T = ap (λ n. drop n (C ++ T)) cut ∙ drop_left C T in
+    let short_c : fits_open (take (length (C ++ T) - 16) (C ++ T)) aad ≡ true =
+      ap (λ x. fits_open x aad) front ∙ grind only (twice.0, short) in
+    let decrypted : opened key nonce aad (take (length (C ++ T) - 16) (C ++ T)) (drop (length (C ++ T) - 16) (C ++ T))
+          ≡ some p =
+      ap₂ (λ c t. opened key nonce aad c t) front back
+      ∙ ap (λ x. cond (same T (tag key nonce aad x)) (some x) none) twice.1
+      ∙ ap (λ b. cond b (some p) none) (same-self T) in
+    ap (λ b. cond b none (cond (fits_open (take (length (C ++ T) - 16) (C ++ T)) aad)
+          (opened key nonce aad (take (length (C ++ T) - 16) (C ++ T)) (drop (length (C ++ T) - 16) (C ++ T))) none))
+       long
+    ∙ ap (λ b. cond b (opened key nonce aad (take (length (C ++ T) - 16) (C ++ T)) (drop (length (C ++ T) - 16) (C ++ T)))
+          none) short_c
+    ∙ decrypted

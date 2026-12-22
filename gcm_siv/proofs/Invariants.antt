@@ -1,0 +1,26 @@
+-- Copyright 2026 The aes-gcm-siv-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What each loop keeps, and why it ends.
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.gcm_siv.crate.given use polyval-reverse_into-given, polyval-same-given
+from Rattle.gcm_siv.specs.Rfc use reversed, same
+from native.Bool use eqb
+from native.List use length, take
+from std.List use List, ◌++◌
+from std.Path use ◌≡◌
+
+abbrev pub polyval-same {𝓁} : polyval-same-given {𝓁, _}
+polyval-same = record {
+  loop-i = λ now. (now.i ≤ 16) × (eqb now.differ 0 ≡ same (take now.i now.a.now) (take now.i now.b.now));
+  loop-i-measure = λ now. 16 - now.i;
+}
+
+abbrev pub polyval-reverse_into {𝓁} : polyval-reverse_into-given {𝓁, _}
+polyval-reverse_into = record {
+  loop-i = λ now. now.out.old ≡ now.args.out.old ++ reversed now.i now.x.now;
+}

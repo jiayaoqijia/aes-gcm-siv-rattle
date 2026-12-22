@@ -1,0 +1,168 @@
+-- Copyright 2026 The aes-gcm-siv-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Steps for the proofs of opening: what a refusal says, and how an accepted message was sealed.
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
+from RattleGenerated.Prelude use Err, None, Ok, Option, Result, Some, ⊤
+from Rattle.aes_gcm_siv.specs.Crate use fits_open, opened, seal, unseal
+from native.Bool use ltb
+from native.List use drop, length, length-drop, length-take_of_le, take, take-append-drop, take_of_length-le
+from std.Bool use Bool, cond, false, false≢true, true
+from std.List use List, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, none-ne-some, some
+use std.Option as O
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub is_err : {A E : Type 0} → Result A E → Bool
+is_err r = elim r [ | Ok _ ↦ false | Err _ ↦ true ]
+
+-- What `Some` holds, from the contract of a function that gives an `Option`.
+pub some-is : {K : Type 0} (P : K → Type 0) (Q : Type 0) (o : Option K) (it : K) → o ≡ Some it
+    → elim o [ | Some x ↦ P x | None ↦ Q ] → P it
+some-is P Q (Some x) it is h = subst P (ap (λ v. elim v [ | Some y ↦ y | None ↦ x ]) is) h
+some-is P Q None it is h =
+    absurd (false≢true (ap (λ v. elim v [ | Some _ ↦ false | None ↦ true ]) (sym is)))
+
+bool-cases : (b : Bool) → (b ≡ true) ⊎ (b ≡ false)
+bool-cases true = inl refl
+bool-cases false = inr refl
+
+both-none : {A : Type 0} (b : Bool) (x : A) → cond b x x ≡ x
+both-none true x = refl
+both-none false x = refl
+
+-- What `unseal` is once a message is long enough.
+unseal-long : (k n a old : List ℕ) → 16 ≤ length old
+    → unseal k n a old
+      ≡ cond (fits_open (take (length old - 16) old) a)
+          (opened k n a (take (length old - 16) old) (drop (length old - 16) old)) none
+unseal-long k n a old long =
+    let first : ltb (length old) 16 ≡ false = grind only (long) in
+    ap (λ b. cond b none (cond (fits_open (take (length old - 16) old) a)
+          (opened k n a (take (length old - 16) old) (drop (length old - 16) old)) none)) first
+
+-- The parts of a message: the text and the tag.
+pub record Parts (old buf tg : List ℕ) : Type 0 where
+  pub text : buf ≡ take (length old - 16) old
+  pub tag : tg ≡ drop (length old - 16) old
+  pub whole : buf ++ tg ≡ old
+
+pub parts : (old buf tg : List ℕ) → 16 ≤ length old → buf ≡ take (length old - 16) old
+    → tg ≡ take 16 (drop (length old - 16) old) → Parts old buf tg
+parts old buf tg long bufIs tgIs =
+    let at : ℕ = length old - 16 in
+    let tail : tg ≡ drop at old =
+      tgIs ∙ take_of_length-le (drop at old) {i = 16} (omega only (length-drop at old, long)) in
+    record { text = bufIs; tag = tail; whole = ap₂ (λ x y. x ++ y) bufIs tail ∙ take-append-drop at old }
+
+dec-none : {E : Type 0} (d : O.Option (List ℕ)) (r : Result ⊤ E) (e : E) (mid buf : List ℕ)
+    → elim d [ | some p ↦ (r ≡ Ok tt) × (mid ≡ p) | none ↦ (r ≡ Err e) × (mid ≡ buf) ]
+    → is_err r ≡ true → (d ≡ none) × (mid ≡ buf)
+dec-none (some p) r e mid buf h bad = absurd (false≢true (ap is_err (sym h.0) ∙ bad))
+dec-none none r e mid buf h bad = (refl, h.1)
+
+dec-some : {E : Type 0} (d : O.Option (List ℕ)) (r : Result ⊤ E) (e : E) (mid buf : List ℕ)
+    → elim d [ | some p ↦ (r ≡ Ok tt) × (mid ≡ p) | none ↦ (r ≡ Err e) × (mid ≡ buf) ]
+    → is_err r ≡ false → d ≡ some mid
+dec-some (some p) r e mid buf h good = ap some (sym h.1)
+dec-some none r e mid buf h good = absurd (false≢true (sym good ∙ ap is_err h.0))
+
+-- The text and the tag of a buffer that was refused: nothing opens, and the buffer is the text.
+pub failed : {E : Type 0} (k n a old buf tg mid : List ℕ) (r : Result ⊤ E) (e : E)
+    → 16 ≤ length old
+    → buf ≡ take (length old - 16) old
+    → tg ≡ take 16 (drop (length old - 16) old)
+    → (fits_open buf a ≡ true → elim (opened k n a buf tg) [
+           | some p ↦ (r ≡ Ok tt) × (mid ≡ p)
+           | none ↦ (r ≡ Err e) × (mid ≡ buf) ])
+    → (fits_open buf a ≡ false → (r ≡ Err e) × (mid ≡ buf))
+    → is_err r ≡ true
+    → (unseal k n a old ≡ none) × (mid ++ tg ≡ old)
+failed k n a old buf tg mid r e long bufIs tgIs opens refused bad =
+    let at : ℕ = length old - 16 in
+    let p = parts old buf tg long bufIs tgIs in
+    let D : O.Option (List ℕ) = opened k n a (take at old) (drop at old) in
+    elim (bool-cases (fits_open buf a)) [
+      | inl holds ↦
+          let d = dec-none (opened k n a buf tg) r e mid buf (opens holds) bad in
+          let fit : fits_open (take at old) a ≡ true = ap (λ x. fits_open x a) (sym p.text) ∙ holds in
+          (unseal-long k n a old long ∙ ap (λ b. cond b D none) fit
+            ∙ ap₂ (λ x y. opened k n a x y) (sym p.text) (sym p.tag) ∙ d.0,
+            ap (λ x. x ++ tg) d.1 ∙ p.whole)
+      | inr fails ↦
+          let fit : fits_open (take at old) a ≡ false = ap (λ x. fits_open x a) (sym p.text) ∙ fails in
+          (unseal-long k n a old long ∙ ap (λ b. cond b D none) fit,
+            ap (λ x. x ++ tg) (refused fails).1 ∙ p.whole)
+    ]
+
+-- The text and the tag of a buffer that was accepted: the message opens to what the buffer became.
+pub accepted : {E : Type 0} (k n a old buf tg mid : List ℕ) (r : Result ⊤ E) (e : E)
+    → 16 ≤ length old
+    → buf ≡ take (length old - 16) old
+    → tg ≡ take 16 (drop (length old - 16) old)
+    → (fits_open buf a ≡ true → elim (opened k n a buf tg) [
+           | some p ↦ (r ≡ Ok tt) × (mid ≡ p)
+           | none ↦ (r ≡ Err e) × (mid ≡ buf) ])
+    → (fits_open buf a ≡ false → (r ≡ Err e) × (mid ≡ buf))
+    → is_err r ≡ false
+    → unseal k n a old ≡ some mid
+accepted k n a old buf tg mid r e long bufIs tgIs opens refused good =
+    let at : ℕ = length old - 16 in
+    let p = parts old buf tg long bufIs tgIs in
+    let D : O.Option (List ℕ) = opened k n a (take at old) (drop at old) in
+    elim (bool-cases (fits_open buf a)) [
+      | inl holds ↦
+          let fit : fits_open (take at old) a ≡ true = ap (λ x. fits_open x a) (sym p.text) ∙ holds in
+          unseal-long k n a old long ∙ ap (λ b. cond b D none) fit
+          ∙ ap₂ (λ x y. opened k n a x y) (sym p.text) (sym p.tag)
+          ∙ dec-some (opened k n a buf tg) r e mid buf (opens holds) good
+      | inr fails ↦ absurd (false≢true (sym good ∙ ap is_err (refused fails).0))
+    ]
+
+-- The goal of a refusal, once nothing opens
+pub none-case : {E : Type 0} {r : Result ⊤ E} {e : E} (o : O.Option (List ℕ)) (new old : List ℕ)
+    → o ≡ none → r ≡ Err e → new ≡ old
+    → elim o [ | some p ↦ (r ≡ Ok tt) × (new ≡ p) | none ↦ (r ≡ Err e) × (new ≡ old) ]
+none-case (some p) new old is err same = absurd (none-ne-some p (sym is))
+none-case none new old is err same = (err, same)
+
+-- The goal of a vector that opened
+pub some-case : {E : Type 0} {r : Result (List ℕ) E} {e : E} (o : O.Option (List ℕ)) (mid : List ℕ)
+    → o ≡ some mid → r ≡ Ok mid → elim o [ | some p ↦ r ≡ Ok p | none ↦ r ≡ Err e ]
+some-case (some p) mid is ok = ok ∙ ap Ok (sym (O.some-injective p mid is))
+some-case none mid is ok = absurd (none-ne-some mid is)
+
+-- The goal of a vector that was refused
+pub none-vec : {E : Type 0} {r : Result (List ℕ) E} {e : E} (o : O.Option (List ℕ))
+    → o ≡ none → r ≡ Err e → elim o [ | some p ↦ r ≡ Ok p | none ↦ r ≡ Err e ]
+none-vec (some p) is err = absurd (none-ne-some p (sym is))
+none-vec none is err = err
+
+-- What a function that passes on the result of another one promises, when that result says what a buffer became
+pub map-opened : {E F : Type 0} (o : O.Option (List ℕ)) (r : Result ⊤ E) (s : Result ⊤ F) (f : F) (e : E)
+    (new new' old : List ℕ) → new' ≡ new → (r ≡ Ok tt → s ≡ Ok tt) → ((x : E) → r ≡ Err x → s ≡ Err f)
+    → elim o [ | some p ↦ (r ≡ Ok tt) × (new ≡ p) | none ↦ (r ≡ Err e) × (new ≡ old) ]
+    → elim o [ | some p ↦ (s ≡ Ok tt) × (new' ≡ p) | none ↦ (s ≡ Err f) × (new' ≡ old) ]
+map-opened (some p) r s f e new new' old same ok err h = (ok h.0, same ∙ h.1)
+map-opened none r s f e new new' old same ok err h = (err e h.0, same ∙ h.1)
+
+-- `Ok` and `Err` differ.
+pub ok-err : {A E : Type 0} {x : A} {y : E} {r : Result A E} → r ≡ Ok x → r ≡ Err y → ⊥
+ok-err {r = r} ok err = false≢true (ap is_err (sym ok ∙ err))
+
+pub ok-value : {A E : Type 0} {x y : A} {r : Result A E} → r ≡ Ok x → r ≡ Ok y → x ≡ y
+ok-value {x = x} one two = ap (λ v. elim v [ | Ok w ↦ w | Err _ ↦ x ]) (sym one ∙ two)
+
+-- The goal of a buffer that opened in place
+pub some-in-place : {E : Type 0} {r : Result ⊤ E} {e : E} (o : O.Option (List ℕ)) (mid new old : List ℕ)
+    → o ≡ some mid → r ≡ Ok tt → new ≡ mid
+    → elim o [ | some p ↦ (r ≡ Ok tt) × (new ≡ p) | none ↦ (r ≡ Err e) × (new ≡ old) ]
+some-in-place (some p) mid new old is ok same = (ok, same ∙ O.some-injective mid p (sym is))
+some-in-place none mid new old is ok same = absurd (none-ne-some mid is)
+
+-- A result that is no error
+pub not-err : {E : Type 0} (r : Result ⊤ E) → is_err r ≡ false → r ≡ Ok tt
+not-err (Ok x) good = refl
+not-err (Err x) good = absurd (false≢true (sym good))

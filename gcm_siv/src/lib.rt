@@ -1,0 +1,120 @@
+// Copyright 2026 The aes-gcm-siv-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! AES-GCM-SIV, proved to compute what RFC 8452 defines.
+//!
+//! This seals and opens a whole message in place, with nonces of 12 bytes and tags of 16. `specs/Rfc.antt` is the
+//! standard, in AnTT. Nothing here panics, and everything ends.
+//!
+//! A nonce used twice with the same key shows whether the two messages and their additional data were the same, and
+//! nothing more. Still, use each nonce once if you can.
+//!
+//! No place in memory and no branch in this source depends on a key or on a text, except on whether the tag is right.
+//! Nothing is proved or measured about timing, and a compiler may add such branches.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod keys;
+mod polyval;
+
+ghost { from std.Option use none, some };
+
+use aes_core::{AES_KEY, AES_set_encrypt_key};
+use aes_sixteen::AES_PLANES;
+use siv_ctr::AES_ctr32_encrypt_planes;
+
+/// A key-generating key, ready for use.
+#[derive(Clone, Copy)]
+pub struct SIV_KEY {
+    pub aes: AES_KEY,
+    pub wide: bool,
+}
+
+/// Why a message was refused.
+#[derive(Clone, Copy)]
+pub enum SIV_ERROR {
+    /// The text or the additional data is longer than the crate allows: 2^36 bytes, and 2^36 + 16 for a text to open.
+    Length,
+    /// The tag is not the one of this message.
+    Tag,
+}
+
+impl SIV_KEY {
+    /// Prepares `key`, or returns `None` if it doesn't have 16 or 32 bytes.
+    pub fn new(key: &[u8]) -> Option<SIV_KEY>
+        ensures {
+            elim result [
+              | Some it ↦ specs.KeySize key.now × specs.Holds key.now it
+              | None ↦ ¬ specs.KeySize key.now
+            ]
+        }
+    {
+        if key.len() != 16 && key.len() != 32 {
+            return None;
+        }
+        let mut aes = AES_KEY::new();
+        AES_set_encrypt_key(key, 8 * key.len(), &mut aes);
+        Some(SIV_KEY { aes, wide: key.len() == 32 })
+    }
+}
+
+/// Encrypts `text` in place, and returns the tag for it and for `aad`, the additional data. On an error the text stays
+/// as it was.
+pub fn SIV_seal(key: &SIV_KEY, nonce: &[u8; 12], aad: &[u8], text: &mut [u8]) -> Result<[u8; 16], SIV_ERROR>
+    ensures sealed {
+        (k : List ℕ) → specs.Holds k key.now → specs.fits_seal text.old aad.now ≡ true →
+          (result ≡ Ok (specs.tag k nonce.now aad.now text.old))
+          × (text.new ≡ specs.crypt k nonce.now (specs.tag k nonce.now aad.now text.old) text.old)
+    }
+    ensures refused {
+        specs.fits_seal text.old aad.now ≡ false → (result ≡ Err types.SIV_ERROR.Length) × (text.new ≡ text.old)
+    }
+{
+    if text.len() > 0x10_0000_0000 || aad.len() > 0x10_0000_0000 {
+        return Err(SIV_ERROR::Length);
+    }
+    let (hash, enc) = keys::derive(key, nonce);
+    let tag = polyval::tag(&hash, &enc, nonce, aad, text);
+    AES_ctr32_encrypt_planes(text, &AES_PLANES::new(&enc), &counter_block(&tag));
+    Ok(tag)
+}
+
+/// Decrypts `text` in place, and checks `tag` against the plaintext. On an error the text stays as it was: what it
+/// decrypted to is encrypted again.
+pub fn SIV_open(key: &SIV_KEY, nonce: &[u8; 12], aad: &[u8], text: &mut [u8], tag: &[u8; 16]) -> Result<(), SIV_ERROR>
+    ensures opened {
+        (k : List ℕ) → specs.Holds k key.now → specs.fits_open text.old aad.now ≡ true →
+          elim (specs.opened k nonce.now aad.now text.old tag.now) [
+            | some P ↦ (result ≡ Ok tt) × (text.new ≡ P)
+            | none ↦ (result ≡ Err types.SIV_ERROR.Tag) × (text.new ≡ text.old)
+          ]
+    }
+    ensures refused {
+        specs.fits_open text.old aad.now ≡ false → (result ≡ Err types.SIV_ERROR.Length) × (text.new ≡ text.old)
+    }
+    ensures authentic {
+        (k : List ℕ) → specs.Holds k key.now → result ≡ Ok tt →
+          (text.old ≡ specs.crypt k nonce.now tag.now text.new) × (tag.now ≡ specs.tag k nonce.now aad.now text.new)
+    }
+{
+    if text.len() > 0x10_0000_0010 || aad.len() > 0x10_0000_0000 {
+        return Err(SIV_ERROR::Length);
+    }
+    let (hash, enc) = keys::derive(key, nonce);
+    let planes = AES_PLANES::new(&enc);
+    let first = counter_block(tag);
+    AES_ctr32_encrypt_planes(text, &planes, &first);
+    if !polyval::same(tag, &polyval::tag(&hash, &enc, nonce, aad, text)) {
+        AES_ctr32_encrypt_planes(text, &planes, &first);
+        return Err(SIV_ERROR::Tag);
+    }
+    Ok(())
+}
+
+/// The first counter block of a message with this tag
+fn counter_block(tag: &[u8; 16]) -> [u8; 16]
+    ensures { result ≡ specs.counter_block tag.now }
+{
+    (u128::from_le_bytes(*tag) | (1 << 127)).to_le_bytes()
+}

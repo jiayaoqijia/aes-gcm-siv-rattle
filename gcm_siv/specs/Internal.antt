@@ -1,0 +1,23 @@
+-- Copyright 2026 The aes-gcm-siv-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the code keeps for a key.
+
+from Prim.Native.Nat use ℕ
+from Rattle.gcm_siv.types use SIV_KEY
+from native.Bool use eqb
+from native.List use length
+from std.List use List
+from std.Logic use ◌⊎◌
+from std.Path use ◌≡◌
+use Rattle.aes_core.specs.Internal as aes
+
+-- AES-GCM-SIV has keys of 16 and 32 bytes.
+abbrev pub KeySize : List ℕ → Type 0
+KeySize k = (length k ≡ 16) ⊎ (length k ≡ 32)
+
+-- `key` holds the key-generating key k, expanded.
+pub record Holds (k : List ℕ) (key : SIV_KEY) : Type 0 where
+  pub cipher : aes.Holds k key.aes.rd_key key.aes.rounds
+  pub wide : key.wide ≡ eqb (length k) 32
+  pub size : KeySize k

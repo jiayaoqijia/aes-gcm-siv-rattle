@@ -1,0 +1,92 @@
+// Copyright 2026 The aes-gcm-siv-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The tag, with POLYVAL as GHASH of blocks whose bytes are reversed: appendix A of RFC 8452.
+
+ghost { from Prim.Native.Nat use ◌^◌ };
+ghost { from Rattle.aes_core.specs use Holds, encrypt };
+ghost { from Rattle.core.specs.Numbers.Bits use little_endian };
+ghost { from Rattle.ghash.specs.Nist use blocks, next, pad };
+ghost { from native.List use length, replicate };
+ghost { from std.List use ◌++◌ };
+ghost { use Rattle.ghash.specs as ghash };
+
+use aes_core::{AES_KEY, AES_encrypt};
+use core::slice::copy_chunk_at;
+use ghash::{GHASH_KEY, GHASH_update};
+
+/// A block times x, in GHASH's order of bits
+pub(crate) fn mulx(v: u128) -> u128
+    ensures { result ≡ next v }
+{
+    if v % 2 == 0 { v >> 1 } else { (v >> 1) ^ 0xe100_0000_0000_0000_0000_0000_0000_0000 }
+}
+
+/// The tag of `text` and `aad`. `hash` is the key of POLYVAL as `keys::derive` gives it, and `enc` the AES key.
+pub(crate) fn tag(hash: &GHASH_KEY, enc: &AES_KEY, nonce: &[u8; 12], aad: &[u8], text: &[u8]) -> [u8; 16]
+    requires { (length aad.now ≤ 2 ^ 36 + 16) × (length text.now ≤ 2 ^ 36 + 16) }
+    ensures {
+        (M E : List ℕ) → ghash.Holds (specs.mulX_GHASH (specs.byte_reverse M)) hash.now.rows →
+          Holds E enc.now.rd_key enc.now.rounds →
+          result ≡ encrypt E (specs.masked (specs.polyval M (specs.input aad.now text.now)) nonce.now)
+    }
+{
+    let mut blocks = Vec::new();
+    reverse_into(&mut blocks, aad);
+    reverse_into(&mut blocks, text);
+    reverse_into(&mut blocks, &lengths(aad.len(), text.len()));
+    let y = GHASH_update(hash, 0, blocks.as_slice());
+    let s = u128::from_le_bytes(y.to_be_bytes()).to_be_bytes();
+    let m = (u128::from_le_bytes(s) ^ u128::from_le_bytes(widened(nonce))) & 0x7fff_ffff_ffff_ffff_ffff_ffff_ffff_ffff;
+    AES_encrypt(&m.to_le_bytes(), enc)
+}
+
+/// The lengths in bits
+fn lengths(aad: usize, text: usize) -> [u8; 16]
+    requires { (aad ≤ 2 ^ 36 + 16) × (text ≤ 2 ^ 36 + 16) }
+    ensures { result ≡ little_endian 8 (8 * aad) ++ little_endian 8 (8 * text) }
+{
+    let mut out = [0; 16];
+    let (front, back) = out.split_at_mut(8);
+    front.copy_from_slice(&((8 * aad) as u64).to_le_bytes());
+    back.copy_from_slice(&((8 * text) as u64).to_le_bytes());
+    out
+}
+
+/// The nonce, and 4 bytes of zeros
+fn widened(nonce: &[u8; 12]) -> [u8; 16]
+    ensures { result ≡ nonce.now ++ replicate 4 0 }
+{
+    let mut out = [0; 16];
+    out.split_at_mut(12).0.copy_from_slice(nonce);
+    out
+}
+
+/// Appends the blocks of `x` to `out`, each with its bytes reversed. The last one is filled up with zeros first.
+fn reverse_into(out: &mut Vec<u8>, x: &[u8])
+    ensures { out.new ≡ out.old ++ specs.reversed (blocks x.now) (pad x.now) }
+{
+    let full = x.len() / 16;
+    for i in 0..full {
+        out.extend_from_slice(&u128::from_le_bytes(copy_chunk_at::<u8, 16>(x, 16 * i)).to_be_bytes());
+    }
+    let rest = x.len() % 16;
+    if rest != 0 {
+        let mut last = [0; 16];
+        last.split_at_mut(rest).0.copy_from_slice(x.split_at(16 * full).1);
+        out.extend_from_slice(&u128::from_le_bytes(last).to_be_bytes());
+    }
+}
+
+/// Whether two tags are the same. This reads all of both, wherever they differ.
+pub(crate) fn same(a: &[u8; 16], b: &[u8; 16]) -> bool
+    ensures { result ≡ specs.same a.now b.now }
+{
+    let mut differ: u8 = 0;
+    let mut i: usize = 0;
+    while i < 16 {
+        differ |= a[i] ^ b[i];
+        i += 1;
+    }
+    differ == 0
+}

@@ -1,0 +1,304 @@
+-- Copyright 2026 The aes-gcm-siv-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The answers to the goals that the default tactic leaves. `Blocks` and `Tags` have the lemmas that they cite.
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Blocks
+pub mod Tags
+
+from Prim.Native.Nat use bit_and, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from RattleGenerated.Prelude use Err, Ok, Result, ⊤
+from RattleLanguage.Target use address_space
+from Rattle.aes_core.specs.Fips use encrypt
+from Rattle.aes_sixteen.specs.Layout use HoldsPlanes
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.core.specs.Numbers.Bits use big_endian, little_endian, of_big_endian, of_little_endian
+from Rattle.gcm_siv.crate.needs use
+    SIV_open-returns-clause-authentic-goal, SIV_open-returns-then-not-same-clause-opened-goal, keys-derive-returns-goal, polyval-mulx-returns-goal,
+    polyval-reverse_into-loop-i-init-goal, polyval-reverse_into-loop-i-preserved-goal,
+    polyval-reverse_into-returns-goal, polyval-same-loop-i-init-goal, polyval-same-loop-i-preserved-goal,
+    polyval-tag-returns-goal, polyval-widened-returns-goal
+from Rattle.gcm_siv.crate.proofs.Blocks use
+    filled, input-reversed, last-block, length-reversed, of_little_endian-zeros, pad-whole, reversed-snoc
+from Rattle.gcm_siv.crate.proofs.Tags use one-more, same-is, still-zero
+from Rattle.gcm_siv.specs.Rfc use
+    byte_reverse, counter_block, crypt, derived, enc_key, input, length_block, mac_key, masked, mulX_GHASH, opened,
+    polyval, reversed, same, tag
+from Rattle.ghash.specs.Nist use blocks, chain, next, pad
+from Rattle.siv_ctr.specs.Law use ctr-undoes, encrypt-size
+from Rattle.siv_ctr.specs.Rfc use ctr
+from native.Bool use eqb
+from native.List use drop, drop-replicate, length, replicate, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, none-ne-some, some
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+use Rattle.aes_core.specs.Internal as aes
+use Rattle.ghash.specs.Internal as ghash
+
+pub ruleset default_tactic = (auto, append-nil, append_assoc)
+
+-- ---- Two tags
+
+pub polyval-same-loop-i-init {𝓁} : polyval-same-loop-i-init-goal {𝓁}
+unfolding same
+polyval-same-loop-i-init known = (omega, refl)
+
+pub polyval-same-loop-i-preserved {𝓁} : polyval-same-loop-i-preserved-goal {𝓁}
+polyval-same-loop-i-preserved known =
+    let a : List ℕ = known.args.a.now in
+    let b : List ℕ = known.args.b.now in
+    let i : ℕ = known.loop-i.i in
+    let up : suc i ≡ known.i.result = omega known.i.is in
+      (omega (known.i.is, known.loop-i-test.is),
+        ap (λ d. eqb d 0) known.differ.is
+        ∙ still-zero known.loop-i.differ known.element-a.value known.element-b.value
+        ∙ ap (λ s. s && eqb known.element-a.value known.element-b.value) known.loop-i.invariant.1
+        ∙ one-more a b i known.element-a.value known.element-b.value known.element-a.is known.element-b.is
+        ∙ ap (λ n. same (take n a) (take n b)) up)
+
+-- ---- POLYVAL
+
+pub polyval-mulx-returns {𝓁} : polyval-mulx-returns-goal {𝓁}
+unfolding next
+polyval-mulx-returns known =
+    elim known.if-v-eq0.branch [
+      | inl way ↦ grind_qf (way.value-is, way.if-v-eq0.is)
+      | inr way ↦ grind_qf (way.value-is, way.if-v-eq0.is)
+    ]
+
+pub polyval-widened-returns {𝓁} : polyval-widened-returns-goal {𝓁}
+polyval-widened-returns known =
+    known.split_at_mut.ensures.writes_back
+    ∙ ap₂ (λ a b. a ++ b) (known.end-value.0 ∙ known.copy_from_slice.ensures.value)
+        (known.end-value.1.0 ∙ known.split_at_mut.ensures.rest ∙ drop-replicate 12 16 0)
+
+pub polyval-reverse_into-loop-i-init {𝓁} : polyval-reverse_into-loop-i-init-goal {𝓁}
+unfolding reversed
+polyval-reverse_into-loop-i-init known = sym (append-nil known.args.out.old)
+
+pub polyval-reverse_into-loop-i-preserved {𝓁} : polyval-reverse_into-loop-i-preserved-goal {𝓁}
+polyval-reverse_into-loop-i-preserved known =
+    let x : List ℕ = known.args.x.now in
+    let i : ℕ = known.loop-i.i in
+    let o : List ℕ = known.args.out.old in
+    let b : List ℕ = byte_reverse (take 16 (drop (16 * i) x)) in
+    let a = known.extend_from_slice.ensures.value in
+    let block : known.to_be_bytes.result ≡ b =
+      known.to_be_bytes.ensures.value
+      ∙ ap (big_endian 16) (known.from_le_bytes.ensures.value.0 ∙ ap of_little_endian known.copy_chunk_at.ensures.value) in
+    let up : (i + 1) % address_space known.target ≡ suc i =
+      ap (λ w. (i + 1) % w) known.wide_words.address_space
+      ∙ omega (known.loop-i-test.is, known.full.range, known.wide_words.address_space) in
+      a.2
+      ∙ ap (λ y. known.loop-i.out ++ y) (equal_clones _ a.0 a.1 ∙ block)
+      ∙ ap (λ l. l ++ b) known.loop-i.invariant
+      ∙ append_assoc o (reversed i x) b
+      ∙ ap (λ r. o ++ r) (sym (reversed-snoc i x))
+      ∙ ap (λ n. o ++ reversed n x) (sym up)
+
+pub polyval-reverse_into-returns {𝓁} : polyval-reverse_into-returns-goal {𝓁}
+polyval-reverse_into-returns known =
+    let x : List ℕ = known.args.x.now in
+    let o : List ℕ = known.args.out.old in
+    let i : ℕ = known.loop-i.i in
+    let full : ℕ = known.full.result in
+    let rest : ℕ = known.rest.result in
+    let isf : full ≡ length x / 16 = known.full.is ∙ ap (λ n. n / 16) known.len.ensures.value in
+    let isr : rest ≡ length x % 16 = known.rest.is ∙ ap (λ n. n % 16) known.len-2.ensures.value in
+    let ended : i ≡ full = omega (known.loop-i-test.is, known.loop-i.is-between) in
+    let before : known.loop-i.out ≡ o ++ reversed full x =
+      known.loop-i.invariant ∙ ap (λ n. o ++ reversed n x) ended in
+      elim known.if-rest-ne0.branch [
+        | inl way ↦
+          let lb : _ × _ × _ = last-block x full rest isf isr (omega way.if-rest-ne0.is) in
+          let a = way.extend_from_slice-then-rest-ne0.ensures.value in
+          let last : way.borrow-split_at_mut.new ≡ drop (16 * full) x ++ replicate (16 - rest) 0 =
+            way.split_at_mut.ensures.writes_back
+            ∙ ap₂ (λ p q. p ++ q)
+                (way.end-value.0 ∙ way.copy_from_slice.ensures.value ∙ way.split_at.ensures.rest)
+                (way.end-value.1.0 ∙ way.split_at_mut.ensures.rest ∙ filled x rest (omega isr)) in
+          let bytes : way.to_be_bytes-then-rest-ne0.result ≡ byte_reverse (take 16 (drop (16 * full) (pad x))) =
+            way.to_be_bytes-then-rest-ne0.ensures.value
+            ∙ ap (big_endian 16)
+                (way.from_le_bytes-then-rest-ne0.ensures.value.0 ∙ ap of_little_endian (last ∙ sym lb.1)) in
+            a.2
+            ∙ ap₂ (λ l y. l ++ y) before (equal_clones _ a.0 a.1 ∙ bytes)
+            ∙ append_assoc o (reversed full x) _
+            ∙ ap (λ r. o ++ (r ++ byte_reverse (take 16 (drop (16 * full) (pad x))))) (sym lb.2)
+            ∙ ap (λ r. o ++ r) (sym (reversed-snoc full (pad x)))
+            ∙ ap (λ n. o ++ reversed n (pad x)) (sym lb.0)
+        | inr way ↦
+            way.end-out
+            ∙ before
+            ∙ ap₂ (λ n p. o ++ reversed n p) (omega (isf, isr, way.if-rest-ne0.is))
+                (sym (pad-whole x (omega (isr, way.if-rest-ne0.is))))
+      ]
+
+pub polyval-tag-returns {𝓁} : polyval-tag-returns-goal {𝓁}
+polyval-tag-returns known M E holdsH holdsE =
+    let A : List ℕ = known.args.aad.now in
+    let P : List ℕ = known.args.text.now in
+    let N : List ℕ = known.args.nonce.now in
+    let L : List ℕ = known.lengths.result in
+    let X : List ℕ = input A P in
+    let n : ℕ = length X / 16 in
+    let R : List ℕ = reversed n X in
+    let H : List ℕ = mulX_GHASH (byte_reverse M) in
+    let isL : L ≡ length_block A P =
+      known.lengths.ensures.value
+      ∙ ap₂ (λ a p. little_endian 8 (8 * a) ++ little_endian 8 (8 * p)) known.len.ensures.value
+          known.len-2.ensures.value in
+    let v : known.borrow-reverse_into-3.new ≡ R =
+      known.reverse_into-3.ensures.value
+      ∙ ap (λ l. l ++ reversed (blocks L) (pad L))
+          (known.reverse_into-2.ensures.value
+          ∙ ap (λ l. l ++ reversed (blocks P) (pad P))
+              (known.reverse_into.ensures.value ∙ ap (λ l. l ++ reversed (blocks A) (pad A)) known.new-blocks.ensures.value))
+      ∙ input-reversed A P L known.lengths.range-length
+      ∙ ap (λ l. reversed (length (pad A ++ pad P ++ l) / 16) (pad A ++ pad P ++ l)) isL in
+    let y : known.GHASH_update-y.result ≡ chain (of_big_endian H) 0 (length R / 16) R =
+      known.GHASH_update-y.ensures.value H holdsH
+      ∙ ap (λ l. chain (of_big_endian H) 0 (blocks l) (pad l)) (known.as_slice.ensures.value ∙ v)
+      ∙ ap₂ (chain (of_big_endian H) 0) (omega (length-reversed n X))
+          (pad-whole R (omega (length-reversed n X))) in
+    let s : known.to_be_bytes-s.result ≡ polyval M X =
+      known.to_be_bytes-s.ensures.value
+      ∙ ap (big_endian 16)
+          (known.from_le_bytes.ensures.value.0 ∙ ap of_little_endian (known.to_be_bytes.ensures.value ∙ ap (big_endian 16) y)) in
+    let w : known.from_le_bytes-3.result ≡ of_little_endian N =
+      known.from_le_bytes-3.ensures.value.0 ∙ ap of_little_endian known.widened.ensures.value
+      ∙ of_little_endian-zeros N 4 in
+      known.AES_encrypt.ensures.value E holdsE
+      ∙ ap (encrypt E)
+          (known.to_le_bytes.ensures.value
+          ∙ ap (little_endian 16)
+              (known.m.is
+              ∙ ap₂ (λ a b. bit_and (bit_xor a b) (2 ^ 127 - 1))
+                  (known.from_le_bytes-2.ensures.value.0 ∙ ap of_little_endian s) w))
+
+-- ---- The keys
+
+pub keys-derive-returns {𝓁} : keys-derive-returns-goal {𝓁}
+unfolding derived
+keys-derive-returns known k holds =
+    let N : List ℕ = known.args.nonce.now in
+    let c = holds.cipher in
+    let mac : known.join8-mac.result ≡ mac_key k N =
+      known.join8-mac.ensures.value
+      ∙ ap₂ (λ a b. a ++ b) (known.half.ensures.value k c) (known.half-2.ensures.value k c ∙ sym (append-nil _)) in
+    let h : known.to_be_bytes-h.result ≡ mulX_GHASH (byte_reverse (mac_key k N)) =
+      known.to_be_bytes-h.ensures.value
+      ∙ ap (big_endian 16)
+          (known.mulx.ensures.value
+          ∙ ap next
+              (known.from_be_bytes.ensures.value.0
+              ∙ ap of_big_endian
+                  (known.to_be_bytes.ensures.value
+                  ∙ ap (big_endian 16) (known.from_le_bytes.ensures.value.0 ∙ ap of_little_endian mac)))) in
+      (subst (λ G. ghash.Holds G known.GHASH_init.result.rows) h known.GHASH_init.ensures.value,
+        elim known.if-wide.branch [
+          | inl way ↦
+            let long : length k ≡ 32 = grind_qf (holds.wide, way.if-wide.is) in
+            let h2 : List ℕ = take 8 (encrypt k (little_endian 4 2 ++ N)) in
+            let h3 : List ℕ = take 8 (encrypt k (little_endian 4 3 ++ N)) in
+            let h45 : List ℕ = take 8 (encrypt k (little_endian 4 4 ++ N)) ++ (take 8 (encrypt k (little_endian 4 5 ++ N)) ++ []) in
+            let e : way.join16.result ≡ enc_key k N =
+              way.join16.ensures.value
+              ∙ ap₂ (λ a b. a ++ b)
+                  (way.join8-low.ensures.value
+                  ∙ ap₂ (λ a b. a ++ b) (way.half-then-wide.ensures.value k c) (way.half-then-wide-2.ensures.value k c))
+                  (way.join8-high.ensures.value
+                  ∙ ap₂ (λ a b. a ++ b) (way.half-then-wide-3.ensures.value k c)
+                      (way.half-then-wide-4.ensures.value k c ∙ sym (append-nil _)))
+              ∙ append_assoc h2 h3 h45
+              ∙ ap (λ m. derived (encrypt k) N 2 m) {x = 4} (omega long) in
+            let set : aes.Holds way.join16.result way.borrow-AES_set_encrypt_key.new.rd_key
+                way.borrow-AES_set_encrypt_key.new.rounds =
+              (way.AES_set_encrypt_key.ensures.good (inr (inr refl)) (omega way.join16.range-length)).1 in
+              subst (λ K. aes.Holds K known.if-wide.enc.rd_key known.if-wide.enc.rounds) e
+                (subst (λ key. aes.Holds way.join16.result key.rd_key key.rounds) (sym way.enc-is) set)
+          | inr way ↦
+            let short : length k ≡ 16 =
+              elim holds.size [
+                | inl p ↦ p
+                | inr p ↦ absurd (grind_qf (holds.wide, way.if-wide.is, p))
+              ] in
+            let e : way.join8.result ≡ enc_key k N =
+              way.join8.ensures.value
+              ∙ ap₂ (λ a b. a ++ b) (way.half-else-wide.ensures.value k c)
+                  (way.half-else-wide-2.ensures.value k c ∙ sym (append-nil _))
+              ∙ ap (λ m. derived (encrypt k) N 2 m) {x = 2} (omega short) in
+            let set : aes.Holds way.join8.result way.borrow-AES_set_encrypt_key-else-wide.new.rd_key
+                way.borrow-AES_set_encrypt_key-else-wide.new.rounds =
+              (way.AES_set_encrypt_key-else-wide.ensures.good (inl refl) (omega way.join8.range-length)).1 in
+              subst (λ K. aes.Holds K known.if-wide.enc.rd_key known.if-wide.enc.rounds) e
+                (subst (λ key. aes.Holds way.join8.result key.rd_key key.rounds) (sym way.enc-is) set)
+        ])
+
+-- ---- Opening
+
+none-case : {E : Type 0} {r : Result ⊤ E} {e : E} (o : Option (List ℕ)) (new old : List ℕ)
+    → o ≡ none → r ≡ Err e → new ≡ old
+    → elim o [ | some p ↦ (r ≡ Ok tt) × (new ≡ p) | none ↦ (r ≡ Err e) × (new ≡ old) ]
+none-case (some p) new old is err back = absurd (none-ne-some p (sym is))
+none-case none new old is err back = (err, back)
+
+pub SIV_open-returns-then-not-same-clause-opened {𝓁} : SIV_open-returns-then-not-same-clause-opened-goal {𝓁}
+SIV_open-returns-then-not-same-clause-opened known k holds fits =
+    let N : List ℕ = known.args.nonce.now in
+    let A : List ℕ = known.args.aad.now in
+    let C : List ℕ = known.args.text.old in
+    let T : List ℕ = known.args.tag.now in
+    let E : List ℕ = enc_key k N in
+    let CB : List ℕ = counter_block T in
+    let both : _ × _ = known.derive-hash.ensures.value k holds in
+    let keys = known.new-planes.result in
+    let planes : HoldsPlanes E keys.keys keys.rounds = known.new-planes.ensures.value E both.1 in
+    let first : known.borrow-AES_ctr32_encrypt_planes.new ≡ crypt k N T C =
+      known.AES_ctr32_encrypt_planes.ensures.value E planes
+      ∙ ap (λ cb. ctr (encrypt E) cb C) known.counter_block-first.ensures.value in
+    let wrong : same T (tag k N A (crypt k N T C)) ≡ false =
+      sym (known.same.ensures.value
+        ∙ ap (same T)
+            (known.tag.ensures.value (mac_key k N) E both.0 both.1
+            ∙ ap (λ p. encrypt E (masked (polyval (mac_key k N) (input A p)) N)) first))
+      ∙ known.if-not-same.is in
+    let back : known.args.text.new ≡ C =
+      known.end-text
+      ∙ known.AES_ctr32_encrypt_planes-then-not-same.ensures.value E planes
+      ∙ ap (λ cb. ctr (encrypt E) cb known.borrow-AES_ctr32_encrypt_planes.new) known.counter_block-first.ensures.value
+      ∙ ap (ctr (encrypt E) CB) first
+      ∙ (ctr-undoes (encrypt E) (encrypt-size E keys.keys keys.rounds planes) CB C).1 in
+      none-case (opened k N A C T) known.args.text.new C (ap (λ b. cond b (some (crypt k N T C)) none) wrong) refl back
+
+pub SIV_open-returns-clause-authentic {𝓁} : SIV_open-returns-clause-authentic-goal {𝓁}
+SIV_open-returns-clause-authentic known k holds ok =
+    let N : List ℕ = known.args.nonce.now in
+    let A : List ℕ = known.args.aad.now in
+    let C : List ℕ = known.args.text.old in
+    let T : List ℕ = known.args.tag.now in
+    let E : List ℕ = enc_key k N in
+    let CB : List ℕ = counter_block T in
+    let both : _ × _ = known.derive-hash.ensures.value k holds in
+    let keys = known.new-planes.result in
+    let planes : HoldsPlanes E keys.keys keys.rounds = known.new-planes.ensures.value E both.1 in
+    let P : List ℕ = known.args.text.new in
+    let first : P ≡ crypt k N T C =
+      known.end-text
+      ∙ known.AES_ctr32_encrypt_planes.ensures.value E planes
+      ∙ ap (λ cb. ctr (encrypt E) cb C) known.counter_block-first.ensures.value in
+    let right : same T (tag k N A P) ≡ true =
+      sym (known.same.ensures.value
+        ∙ ap (same T)
+            (known.tag.ensures.value (mac_key k N) E both.0 both.1
+            ∙ ap (λ p. encrypt E (masked (polyval (mac_key k N) (input A p)) N)) (sym known.end-text)))
+      ∙ known.if-not-same.is in
+      (sym ((ctr-undoes (encrypt E) (encrypt-size E keys.keys keys.rounds planes) CB C).1)
+        ∙ ap (ctr (encrypt E) CB) (sym first),
+        same-is T (tag k N A P) right)

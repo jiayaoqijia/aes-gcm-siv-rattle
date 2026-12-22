@@ -1,0 +1,19 @@
+// Copyright 2026 The aes-gcm-siv-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! AES-GCM-SIV of RFC 8452, with AES of FIPS 197, nonces of 12 bytes and tags of 16, and the interface of the Rust
+//! crate `aes-gcm-siv`. Each function is proved to compute what the standards define, and decryption is proved to
+//! accept only a message that the key sealed.
+//!
+//! A nonce used twice with the same key shows whether the two messages and their additional data were the same, and
+//! nothing more. Still, use each nonce once if you can.
+//!
+//! Nothing is proved or measured about timing. In this source, branches and memory accesses depend only on lengths
+//! and on whether the tag is right, but a compiler may add branches.
+
+#![targets("x86_64-linux")]
+#![total]
+
+mod aead;
+
+pub use aead::{Aes128GcmSiv, Aes256GcmSiv, Error};

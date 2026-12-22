@@ -1,0 +1,230 @@
+-- Copyright 2026 The aes-gcm-siv-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The answers to the goals that the default tactic leaves.
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Opening
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌≤◌
+from RattleGenerated.Prelude use Err, Ok, false, inl, inr, ⊤
+from Rattle.aes_gcm_siv.crate.needs use
+    aead-open_detached-returns-clause-authentic-goal, aead-open_detached-returns-clause-opened-goal,
+    aead-open_in_place-returns-clause-authentic-goal, aead-open_in_place-returns-clause-opened-goal,
+    aead-open_in_place-returns-then-is_err-clause-opened-goal,
+    aead-open_vec-returns-clause-authentic-goal,
+    aead-open_vec-returns-clause-opened-goal, aead-open_vec-returns-in_err-open_detached-clause-opened-goal,
+    aead-seal_in_place-returns-clause-sealed-goal, aead-seal_vec-returns-clause-sealed-goal
+from Rattle.aes_gcm_siv.crate.proofs.Opening use
+    accepted, failed, is_err, map-opened, none-case, none-vec, ok-err, not-err, ok-value, parts, some-case, some-in-place
+from Rattle.aes_gcm_siv.specs.Crate use crypt, fits_seal, seal, tag, unseal
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from native.List use drop, length, take, take-append-drop
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (auto)
+
+-- ---- Sealing
+
+pub aead-seal_vec-returns-clause-sealed {𝓁} : aead-seal_vec-returns-clause-sealed-goal {𝓁}
+aead-seal_vec-returns-clause-sealed known fits =
+    let K : List ℕ = known.args.key.now in
+    let N : List ℕ = known.args.nonce.now in
+    let A : List ℕ = known.args.aad.now in
+    let P : List ℕ = known.args.plaintext.now in
+    let T : List ℕ = tag K N A P in
+    let a = known.extend_from_slice.ensures.value in
+    let buf : known.as_mut_slice.result.old ≡ P =
+      known.as_mut_slice.ensures.before
+      ∙ a.2 ∙ ap₂ (λ x y. x ++ y) known.new-buffer.ensures.value (equal_clones _ a.0 a.1) in
+    let d = known.seal_detached-tag.ensures.sealed (ap (λ x. fits_seal x A) buf ∙ fits) in
+    let tagIs : known.in_ok-tag.field-0 ≡ T =
+      ok-value known.in_ok-tag.is (d.0 ∙ ap (λ x. Ok (tag K N A x)) buf) in
+    let text : known.borrow-as_mut_slice.new ≡ crypt K N T P =
+      known.as_mut_slice.ensures.after ∙ known.end-value ∙ d.1 ∙ ap (λ x. crypt K N (tag K N A x) x) buf in
+    let b = known.extend_from_slice-2.ensures.value in
+      ap Ok (b.2 ∙ ap₂ (λ x y. x ++ y) text (equal_clones _ b.0 b.1 ∙ tagIs))
+
+pub aead-seal_in_place-returns-clause-sealed {𝓁} : aead-seal_in_place-returns-clause-sealed-goal {𝓁}
+aead-seal_in_place-returns-clause-sealed known fits =
+    let K : List ℕ = known.args.key.now in
+    let N : List ℕ = known.args.nonce.now in
+    let A : List ℕ = known.args.aad.now in
+    let P : List ℕ = known.args.buffer.old in
+    let T : List ℕ = tag K N A P in
+    let buf : known.as_mut_slice.result.old ≡ P = known.as_mut_slice.ensures.before in
+    let d = known.seal_detached-tag.ensures.sealed (ap (λ x. fits_seal x A) buf ∙ fits) in
+    let tagIs : known.in_ok-tag.field-0 ≡ T =
+      ok-value known.in_ok-tag.is (d.0 ∙ ap (λ x. Ok (tag K N A x)) buf) in
+    let text : known.borrow-as_mut_slice.new ≡ crypt K N T P =
+      known.as_mut_slice.ensures.after ∙ known.end-value ∙ d.1 ∙ ap (λ x. crypt K N (tag K N A x) x) buf in
+    let b = known.extend_from_slice.ensures.value in
+      (refl, b.2 ∙ ap₂ (λ x y. x ++ y) text (equal_clones _ b.0 b.1 ∙ tagIs))
+
+-- ---- Opening a buffer in place, with the tag apart
+
+pub aead-open_detached-returns-clause-opened {𝓁} : aead-open_detached-returns-clause-opened-goal {𝓁}
+aead-open_detached-returns-clause-opened known fits =
+    map-opened _ known.SIV_open.result known.match-SIV_open.value _ _ known.borrow-SIV_open.new known.args.buffer.new
+      known.args.buffer.old known.end-buffer
+      (λ ok. elim known.match-SIV_open.branch [
+        | inl way ↦ way.value-is
+        | inr way ↦ absurd (ok-err ok way.in-Err.is)
+      ])
+      (λ x err. elim known.match-SIV_open.branch [
+        | inl way ↦ absurd (ok-err way.in-Ok.is err)
+        | inr way ↦ way.value-is
+      ])
+      (known.SIV_open.ensures.opened known.args.key.now known.requires fits)
+
+pub aead-open_detached-returns-clause-authentic {𝓁} : aead-open_detached-returns-clause-authentic-goal {𝓁}
+aead-open_detached-returns-clause-authentic known ok =
+    let core : known.SIV_open.result ≡ Ok tt =
+      elim known.match-SIV_open.branch [
+        | inl way ↦ way.in-Ok.is
+        | inr way ↦ absurd (ok-err ok way.value-is)
+      ] in
+    let a = known.SIV_open.ensures.authentic known.args.key.now known.requires core in
+      (a.0 ∙ ap (crypt known.args.key.now known.args.nonce.now known.args.tag.now) (sym known.end-buffer),
+        a.1 ∙ ap (tag known.args.key.now known.args.nonce.now known.args.aad.now) (sym known.end-buffer))
+
+-- ---- Opening a sealed message
+
+pub aead-open_vec-returns-clause-opened {𝓁} : aead-open_vec-returns-clause-opened-goal {𝓁}
+aead-open_vec-returns-clause-opened known =
+    let old = known.args.sealed.now in
+    let atIs : known.at.result ≡ length old - 16 = known.at.is ∙ ap (λ m. m - 16) known.len-2.ensures.value in
+    let appended = known.extend_from_slice.ensures.value in
+    let filled : known.borrow-extend_from_slice.new ≡ take (length old - 16) old =
+      appended.2 ∙ ap₂ (λ x y. x ++ y) known.new-buffer.ensures.value (equal_clones _ appended.0 appended.1)
+      ∙ known.split_at.ensures.front ∙ ap (λ m. take m old) atIs in
+    let bufIs : known.as_mut_slice.result.old ≡ take (length old - 16) old =
+      known.as_mut_slice.ensures.before ∙ filled in
+    let tgIs : known.copy_chunk_at-tag.result ≡ take 16 (drop (length old - 16) old) =
+      known.copy_chunk_at-tag.ensures.value ∙ ap (λ m. take 16 (drop m old)) atIs in
+    let long : 16 ≤ length old = omega (known.if-len-lt16.is, known.len.ensures.value) in
+    let opens : unseal known.args.key.now known.args.nonce.now known.args.aad.now old ≡ some known.borrow.new =
+      accepted known.args.key.now known.args.nonce.now known.args.aad.now old known.as_mut_slice.result.old
+        known.copy_chunk_at-tag.result known.borrow.new known.open_detached.result _ long bufIs tgIs
+        known.open_detached.ensures.opened known.open_detached.ensures.refused
+        (ap is_err known.in_ok-open_detached.is) in
+    some-case _ known.borrow.new opens (ap Ok (known.as_mut_slice.ensures.after ∙ known.end-value))
+
+pub aead-open_vec-returns-in_err-open_detached-clause-opened {𝓁} :
+    aead-open_vec-returns-in_err-open_detached-clause-opened-goal {𝓁}
+aead-open_vec-returns-in_err-open_detached-clause-opened known =
+    let old = known.args.sealed.now in
+    let atIs : known.at.result ≡ length old - 16 = known.at.is ∙ ap (λ m. m - 16) known.len-2.ensures.value in
+    let appended = known.extend_from_slice.ensures.value in
+    let filled : known.borrow-extend_from_slice.new ≡ take (length old - 16) old =
+      appended.2 ∙ ap₂ (λ x y. x ++ y) known.new-buffer.ensures.value (equal_clones _ appended.0 appended.1)
+      ∙ known.split_at.ensures.front ∙ ap (λ m. take m old) atIs in
+    let bufIs : known.as_mut_slice.result.old ≡ take (length old - 16) old =
+      known.as_mut_slice.ensures.before ∙ filled in
+    let tgIs : known.copy_chunk_at-tag.result ≡ take 16 (drop (length old - 16) old) =
+      known.copy_chunk_at-tag.ensures.value ∙ ap (λ m. take 16 (drop m old)) atIs in
+    let long : 16 ≤ length old = omega (known.if-len-lt16.is, known.len.ensures.value) in
+    let f = failed known.args.key.now known.args.nonce.now known.args.aad.now old known.as_mut_slice.result.old
+      known.copy_chunk_at-tag.result known.borrow.new known.open_detached.result _ long bufIs tgIs
+      known.open_detached.ensures.opened known.open_detached.ensures.refused
+      (ap is_err known.in_err-open_detached.is) in
+    none-vec _ f.0 refl
+
+pub aead-open_vec-returns-clause-authentic {𝓁} : aead-open_vec-returns-clause-authentic-goal {𝓁}
+aead-open_vec-returns-clause-authentic known p ok =
+    let K : List ℕ = known.args.key.now in
+    let N : List ℕ = known.args.nonce.now in
+    let A : List ℕ = known.args.aad.now in
+    let old = known.args.sealed.now in
+    let atIs : known.at.result ≡ length old - 16 = known.at.is ∙ ap (λ m. m - 16) known.len-2.ensures.value in
+    let appended = known.extend_from_slice.ensures.value in
+    let filled : known.borrow-extend_from_slice.new ≡ take (length old - 16) old =
+      appended.2 ∙ ap₂ (λ x y. x ++ y) known.new-buffer.ensures.value (equal_clones _ appended.0 appended.1)
+      ∙ known.split_at.ensures.front ∙ ap (λ m. take m old) atIs in
+    let bufIs : known.as_mut_slice.result.old ≡ take (length old - 16) old =
+      known.as_mut_slice.ensures.before ∙ filled in
+    let tg : List ℕ = known.copy_chunk_at-tag.result in
+    let tgIs : tg ≡ take 16 (drop (length old - 16) old) =
+      known.copy_chunk_at-tag.ensures.value ∙ ap (λ m. take 16 (drop m old)) atIs in
+    let long : 16 ≤ length old = omega (known.if-len-lt16.is, known.len.ensures.value) in
+    let whole = (parts old known.as_mut_slice.result.old tg long bufIs tgIs).whole in
+    let mid : List ℕ = known.borrow.new in
+    let a = known.open_detached.ensures.authentic known.in_ok-open_detached.is in
+    let midIs : mid ≡ p = sym (known.as_mut_slice.ensures.after ∙ known.end-value) ∙ ok-value refl ok in
+      sym whole
+      ∙ ap (λ x. x ++ tg) a.0
+      ∙ ap (λ t. crypt K N t mid ++ t) a.1
+      ∙ ap (seal K N A) midIs
+
+pub aead-open_in_place-returns-then-is_err-clause-opened {𝓁} :
+    aead-open_in_place-returns-then-is_err-clause-opened-goal {𝓁}
+aead-open_in_place-returns-then-is_err-clause-opened known =
+    let old = known.args.buffer.old in
+    let atIs : known.at.result ≡ length old - 16 = known.at.is ∙ ap (λ m. m - 16) known.len-2.ensures.value in
+    let bufIs : known.as_mut_slice.result.old ≡ take (length old - 16) old =
+      known.as_mut_slice.ensures.before ∙ known.truncate.ensures.keeps ∙ ap (λ m. take m old) atIs in
+    let tg = known.copy_chunk_at-tag.result in
+    let tgIs : tg ≡ take 16 (drop (length old - 16) old) =
+      known.copy_chunk_at-tag.ensures.value ∙ ap (λ s. take 16 (drop known.at.result s)) known.as_slice.ensures.value
+      ∙ ap (λ m. take 16 (drop m old)) atIs in
+    let long : 16 ≤ length old = omega (known.if-len-lt16.is, known.len.ensures.value) in
+    let f = failed known.args.key.now known.args.nonce.now known.args.aad.now old known.as_mut_slice.result.old tg
+      known.borrow.new known.open_detached.result _ long bufIs tgIs known.open_detached.ensures.opened
+      known.open_detached.ensures.refused (sym known.is_err.ensures.value ∙ known.if-is_err.is) in
+    let appended = known.extend_from_slice.ensures.value in
+    let newIs : known.args.buffer.new ≡ known.borrow.new ++ tg =
+      appended.2 ∙ ap₂ (λ x y. x ++ y) (known.as_mut_slice.ensures.after ∙ known.end-value)
+        (equal_clones tg appended.0 appended.1) in
+    none-case (unseal known.args.key.now known.args.nonce.now known.args.aad.now old) known.args.buffer.new old f.0
+      refl (newIs ∙ f.1)
+
+pub aead-open_in_place-returns-clause-opened {𝓁} : aead-open_in_place-returns-clause-opened-goal {𝓁}
+aead-open_in_place-returns-clause-opened known =
+    let K : List ℕ = known.args.key.now in
+    let N : List ℕ = known.args.nonce.now in
+    let A : List ℕ = known.args.aad.now in
+    let old = known.args.buffer.old in
+    let atIs : known.at.result ≡ length old - 16 = known.at.is ∙ ap (λ m. m - 16) known.len-2.ensures.value in
+    let bufIs : known.as_mut_slice.result.old ≡ take (length old - 16) old =
+      known.as_mut_slice.ensures.before ∙ known.truncate.ensures.keeps ∙ ap (λ m. take m old) atIs in
+    let tg = known.copy_chunk_at-tag.result in
+    let tgIs : tg ≡ take 16 (drop (length old - 16) old) =
+      known.copy_chunk_at-tag.ensures.value ∙ ap (λ s. take 16 (drop known.at.result s)) known.as_slice.ensures.value
+      ∙ ap (λ m. take 16 (drop m old)) atIs in
+    let long : 16 ≤ length old = omega (known.if-len-lt16.is, known.len.ensures.value) in
+    let good : is_err known.open_detached.result ≡ false = sym known.is_err.ensures.value ∙ known.if-is_err.is in
+    let mid : List ℕ = known.borrow.new in
+    let newIs : known.args.buffer.new ≡ mid = known.end-buffer ∙ known.as_mut_slice.ensures.after ∙ known.end-value in
+    let opens : unseal K N A old ≡ some mid =
+      accepted K N A old known.as_mut_slice.result.old tg mid known.open_detached.result _ long bufIs tgIs
+        known.open_detached.ensures.opened known.open_detached.ensures.refused good in
+      some-in-place _ mid known.args.buffer.new old opens refl newIs
+
+pub aead-open_in_place-returns-clause-authentic {𝓁} : aead-open_in_place-returns-clause-authentic-goal {𝓁}
+aead-open_in_place-returns-clause-authentic known ok =
+    let K : List ℕ = known.args.key.now in
+    let N : List ℕ = known.args.nonce.now in
+    let A : List ℕ = known.args.aad.now in
+    let old = known.args.buffer.old in
+    let atIs : known.at.result ≡ length old - 16 = known.at.is ∙ ap (λ m. m - 16) known.len-2.ensures.value in
+    let bufIs : known.as_mut_slice.result.old ≡ take (length old - 16) old =
+      known.as_mut_slice.ensures.before ∙ known.truncate.ensures.keeps ∙ ap (λ m. take m old) atIs in
+    let tg = known.copy_chunk_at-tag.result in
+    let tgIs : tg ≡ take 16 (drop (length old - 16) old) =
+      known.copy_chunk_at-tag.ensures.value ∙ ap (λ s. take 16 (drop known.at.result s)) known.as_slice.ensures.value
+      ∙ ap (λ m. take 16 (drop m old)) atIs in
+    let long : 16 ≤ length old = omega (known.if-len-lt16.is, known.len.ensures.value) in
+    let good : is_err known.open_detached.result ≡ false = sym known.is_err.ensures.value ∙ known.if-is_err.is in
+    let mid : List ℕ = known.borrow.new in
+    let newIs : known.args.buffer.new ≡ mid = known.end-buffer ∙ known.as_mut_slice.ensures.after ∙ known.end-value in
+    let whole = (parts old known.as_mut_slice.result.old tg long bufIs tgIs).whole in
+    let a = known.open_detached.ensures.authentic (not-err known.open_detached.result good) in
+      sym whole
+      ∙ ap (λ x. x ++ tg) a.0
+      ∙ ap (λ t. crypt K N t mid ++ t) a.1
+      ∙ ap (seal K N A) (sym newIs)

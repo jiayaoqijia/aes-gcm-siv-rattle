@@ -1,0 +1,110 @@
+-- Copyright 2026 The aes-gcm-siv-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- AES-GCM-SIV of RFC 8452, with AES of FIPS 197 (`Rattle.aes_core.specs.Fips`) and the counter mode of section 4
+-- (`Rattle.siv_ctr.specs.Rfc`). POLYVAL is defined as appendix A of the RFC gives it, through GHASH of NIST SP 800-38D
+-- (`Rattle.ghash.specs.Nist`).
+
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Rattle.aes_core.specs.Fips use encrypt
+from Rattle.core.specs.Numbers.Bits use big_endian, little_endian, of_big_endian, of_little_endian
+from Rattle.ghash.specs.Nist use ghash, next, pad
+from Rattle.siv_ctr.specs.Rfc use ctr
+from native.Bool use eqb, leb
+from native.List use drop, length, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+
+-- ---- POLYVAL, appendix A
+
+-- ByteReverse of a block of 16 bytes. Read as a number with the least significant byte first, and written with the
+-- most significant byte first, the bytes come in the reverse order.
+abbrev pub byte_reverse : List ℕ → List ℕ
+byte_reverse X = big_endian 16 (of_little_endian X)
+
+-- mulX_GHASH: a block times x, in GHASH's order of bits
+abbrev pub mulX_GHASH : List ℕ → List ℕ
+mulX_GHASH B = big_endian 16 (next (of_big_endian B))
+
+-- The first n blocks of X, each with its bytes reversed
+unfoldable pub reversed : ℕ → List ℕ → List ℕ
+reversed zero X = []
+reversed (suc n) X = byte_reverse (take 16 X) ++ reversed n (drop 16 X)
+
+-- POLYVAL(H, X_1, ..., X_n) = ByteReverse(GHASH(mulX_GHASH(ByteReverse(H)), ByteReverse(X_1), ..., ByteReverse(X_n))).
+-- X has whole blocks.
+abbrev pub polyval : (H X : List ℕ) → List ℕ
+polyval H X = byte_reverse (ghash (mulX_GHASH (byte_reverse H)) (reversed (length X / 16) X))
+
+-- ---- Section 4: the keys of a message
+
+-- The first 8 bytes of AES of the blocks with the counters i, i + 1, ..., i + n - 1, each as 4 bytes, the least
+-- significant first, and then the nonce
+unfoldable pub derived : (List ℕ → List ℕ) → List ℕ → (i n : ℕ) → List ℕ
+derived CIPH N i zero = []
+derived CIPH N i (suc n) = take 8 (CIPH (little_endian 4 i ++ N)) ++ derived CIPH N (suc i) n
+
+-- The key of POLYVAL, from the key-generating key K and the nonce N
+abbrev pub mac_key : (K N : List ℕ) → List ℕ
+mac_key K N = derived (encrypt K) N 0 2
+
+-- The key of AES, as long as K
+abbrev pub enc_key : (K N : List ℕ) → List ℕ
+enc_key K N = derived (encrypt K) N 2 (length K / 8)
+
+-- ---- Section 4: the tag
+
+-- The lengths of A and P in bits, each as 8 bytes, the least significant first
+abbrev pub length_block : (A P : List ℕ) → List ℕ
+length_block A P = little_endian 8 (8 * length A) ++ little_endian 8 (8 * length P)
+
+-- What POLYVAL hashes
+abbrev pub input : (A P : List ℕ) → List ℕ
+input A P = pad A ++ pad P ++ length_block A P
+
+-- S_s with the nonce added to its first 12 bytes, and the most significant bit of its last byte cleared. Read with the
+-- least significant byte first, these are the low 96 bits and the top bit of a number.
+abbrev pub masked : (S N : List ℕ) → List ℕ
+masked S N = little_endian 16 (bit_and (bit_xor (of_little_endian S) (of_little_endian N)) (2 ^ 127 - 1))
+
+abbrev pub tag : (K N A P : List ℕ) → List ℕ
+tag K N A P = encrypt (enc_key K N) (masked (polyval (mac_key K N) (input A P)) N)
+
+-- ---- Section 4: the text
+
+-- The first counter block: the tag with the most significant bit of its last byte set
+abbrev pub counter_block : List ℕ → List ℕ
+counter_block T = little_endian 16 (bit_or (of_little_endian T) (2 ^ 127))
+
+-- AES in counter mode, with the key of the message, from the counter block of T on. It encrypts and decrypts.
+abbrev pub crypt : (K N T X : List ℕ) → List ℕ
+crypt K N T X = ctr (encrypt (enc_key K N)) (counter_block T) X
+
+-- ---- Section 5: decryption
+
+unfoldable pub same : List ℕ → List ℕ → Bool
+same [] [] = true
+same (x ∷ X) (y ∷ Y) = eqb x y && same X Y
+same _ _ = false
+
+-- The plaintext if the tag T is that of the plaintext that C gives, and otherwise nothing
+abbrev pub opened : (K N A C T : List ℕ) → Option (List ℕ)
+opened K N A C T = cond (same T (tag K N A (crypt K N T C))) (some (crypt K N T C)) none
+
+-- ---- The lengths that the crate allows, in bytes
+
+abbrev pub P_MAX : ℕ
+P_MAX = 2 ^ 36
+
+abbrev pub A_MAX : ℕ
+A_MAX = 2 ^ 36
+
+abbrev pub C_MAX : ℕ
+C_MAX = 2 ^ 36 + 16
+
+abbrev pub fits_seal : (P A : List ℕ) → Bool
+fits_seal P A = leb (length P) P_MAX && leb (length A) A_MAX
+
+abbrev pub fits_open : (C A : List ℕ) → Bool
+fits_open C A = leb (length C) C_MAX && leb (length A) A_MAX

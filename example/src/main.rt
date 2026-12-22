@@ -1,0 +1,119 @@
+// Copyright 2026 The aes-gcm-siv-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Seals and opens test vectors of RFC 8452, refuses an altered message, and proves that what is sealed opens again.
+
+#![targets("x86_64-linux")]
+
+use aes_gcm_siv::{Aes128GcmSiv, Aes256GcmSiv, Error};
+
+ghost { from Rattle.aes_gcm_siv.specs use fits_seal };
+
+/// Seals a message and opens it again. The contract says that the plaintext comes back, whatever key, nonce and
+/// additional data.
+#[total]
+pub fn there_and_back(key: &[u8; 32], nonce: &[u8; 12], aad: &[u8], text: &[u8]) -> Result<Vec<u8>, Error>
+    requires { fits_seal text.now aad.now ≡ true }
+    ensures { result ≡ Ok text.now }
+{
+    let cipher = Aes256GcmSiv::new(key);
+    let sealed = cipher.encrypt_payload(nonce, text, aad)?;
+    cipher.decrypt_payload(nonce, &sealed, aad)
+}
+
+#[unconfined]
+fn print_hex(name: &str, bytes: &[u8]) {
+    print!("{}", name);
+    for byte in bytes {
+        print!("{:02x}", byte);
+    }
+    println!("");
+}
+
+/// The example of README.md
+#[unconfined]
+fn readme() {
+    let key = [7u8; 32]; // a real one has to be random and secret
+    let nonce = [9u8; 12]; // a nonce used twice gives away only that the two messages are the same
+    let cipher = Aes256GcmSiv::new(&key);
+
+    // The encrypted text, and then the tag
+    let sealed = cipher.encrypt_payload(&nonce, b"attack at dawn", b"header").unwrap();
+    let opened = cipher.decrypt_payload(&nonce, &sealed, b"header").unwrap();
+    assert!(opened.as_slice() == b"attack at dawn");
+
+    // One bit changed, and the message is refused. The text stays as it was.
+    let mut text = *b"attack at dawn";
+    let tag = cipher.encrypt_in_place_detached(&nonce, b"header", &mut text).unwrap();
+    let mut changed = text;
+    changed[3] ^= 1;
+    assert!(cipher.decrypt_in_place_detached(&nonce, b"header", &mut changed, &tag).is_err());
+    assert!(cipher.decrypt_in_place_detached(&nonce, b"header", &mut text, &tag).is_ok());
+    assert!(text == *b"attack at dawn");
+    println!("README: {} bytes sealed", sealed.len());
+}
+
+#[unconfined]
+fn main() {
+    readme();
+    let mut nonce = [0u8; 12];
+    nonce[0] = 3;
+    let mut key = [0u8; 16];
+    key[0] = 1;
+    // RFC 8452, Appendix C.1: AES-128, additional data 01, plaintext 02 00 00 00 00 00 00 00
+    let cipher = Aes128GcmSiv::new(&key);
+    let mut text = [2u8, 0, 0, 0, 0, 0, 0, 0];
+    let tag = match cipher.encrypt_in_place_detached(&nonce, &[1u8], &mut text) {
+        Ok(tag) => tag,
+        Err(_) => [0u8; 16],
+    };
+    print_hex("AES-128-GCM-SIV text: ", &text);
+    print_hex("AES-128-GCM-SIV tag:  ", &tag);
+    assert!(text == [0x1e, 0x6d, 0xab, 0xa3, 0x56, 0x69, 0xf4, 0x27]);
+    assert!(tag == [0x3b, 0x0a, 0x1a, 0x25, 0x60, 0x96, 0x9c, 0xdf, 0x79, 0x0d, 0x99, 0x75, 0x9a, 0xbd, 0x15, 0x08]);
+
+    // One bit changed in the text, the tag or the additional data: refused, and the text stays as it was
+    let mut changed = text;
+    changed[5] ^= 1;
+    assert!(cipher.decrypt_in_place_detached(&nonce, &[1u8], &mut changed, &tag).is_err());
+    let mut wrong = tag;
+    wrong[3] ^= 0x80;
+    let mut opened = text;
+    assert!(cipher.decrypt_in_place_detached(&nonce, &[1u8], &mut opened, &wrong).is_err());
+    assert!(cipher.decrypt_in_place_detached(&nonce, &[0u8], &mut opened, &tag).is_err());
+    assert!(opened == text);
+    assert!(cipher.decrypt_in_place_detached(&nonce, &[1u8], &mut opened, &tag).is_ok());
+    assert!(opened == [2u8, 0, 0, 0, 0, 0, 0, 0]);
+    println!("altered messages are refused");
+
+    // Appendix C.2: AES-256, no text
+    let mut key = [0u8; 32];
+    key[0] = 1;
+    let mut empty = [0u8; 0];
+    let tag = match Aes256GcmSiv::new(&key).encrypt_in_place_detached(&nonce, &[], &mut empty) {
+        Ok(tag) => tag,
+        Err(_) => [0u8; 16],
+    };
+    print_hex("AES-256-GCM-SIV tag:  ", &tag);
+    assert!(tag == [0x07, 0xf5, 0xf4, 0x16, 0x9b, 0xbf, 0x55, 0xa8, 0x40, 0x0c, 0xd4, 0x7e, 0xa6, 0xfd, 0x40, 0x0f]);
+
+    // Appendix C.3, the first test of a counter that wraps around: the tag is ff ff ff ff 00 .. 00
+    let mut text = [0u8; 32];
+    let tail = [0x4d, 0xb9, 0x23, 0xdc, 0x79, 0x3e, 0xe6, 0x49, 0x7c, 0x76, 0xdc, 0xc0, 0x3a, 0x98, 0xe1, 0x08];
+    for i in 0..16 {
+        text[16 + i] = tail[i];
+    }
+    let tag = match Aes256GcmSiv::new(&[0u8; 32]).encrypt_in_place_detached(&[0u8; 12], &[], &mut text) {
+        Ok(tag) => tag,
+        Err(_) => [0u8; 16],
+    };
+    print_hex("counter wrap, text:   ", &text);
+    print_hex("counter wrap, tag:    ", &tag);
+    assert!(text[0] == 0xf3 && text[15] == 0x6c && text[16] == 0xc5 && text[31] == 0xea);
+    assert!(tag == [0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+
+    match there_and_back(&key, &nonce, b"header", b"attack at dawn") {
+        Ok(back) => println!("there and back: {} bytes", back.len()),
+        Err(_) => println!("refused"),
+    }
+}

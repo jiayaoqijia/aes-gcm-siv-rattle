@@ -1,0 +1,124 @@
+-- Copyright 2026 The aes-gcm-siv-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Lemmas on blocks with their bytes reversed, and on the padding of GHASH.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Numbers.Bits use big_endian, little_endian, of_little_endian
+from Rattle.gcm_siv.specs.Rfc use byte_reverse, reversed
+from Rattle.ghash.specs.Nist use blocks, pad
+from native.List use
+    drop, drop-append_of_le, drop-drop, drop-replicate, length, length-append, length-drop, length-replicate,
+    length-take, replicate, take, take-append_of_le, take_of_length-le
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, ap₂, refl, sym, ◌∙◌, ◌≡◌
+
+pub length-big_endian : (count n : ℕ) → length (big_endian count n) ≡ count
+length-big_endian zero n = refl
+length-big_endian (suc count) n = ap suc (length-big_endian count n)
+
+pub length-reversed : (n : ℕ) (X : List ℕ) → length (reversed n X) ≡ 16 * n
+unfolding reversed
+length-reversed zero X = refl
+length-reversed (suc n) X =
+    length-append (byte_reverse (take 16 X)) (reversed n (drop 16 X))
+    ∙ omega (length-big_endian 16 (of_little_endian (take 16 X)), length-reversed n (drop 16 X))
+
+-- One more block at the end
+pub reversed-snoc : (i : ℕ) (X : List ℕ) →
+    reversed (suc i) X ≡ reversed i X ++ byte_reverse (take 16 (drop (16 * i) X))
+unfolding reversed
+reversed-snoc zero X = append-nil (byte_reverse (take 16 X))
+reversed-snoc (suc i) X =
+    let f : List ℕ = byte_reverse (take 16 X) in
+    let D : List ℕ = drop 16 X in
+      ap (λ r. f ++ r)
+        (reversed-snoc i D
+        ∙ ap (λ d. reversed i D ++ byte_reverse (take 16 d)) (drop-drop (16 * i) 16 X ∙ ap (λ m. drop m X) omega))
+      ∙ sym (append_assoc f (reversed i D) (byte_reverse (take 16 (drop (16 * suc i) X))))
+
+-- What comes after the first n blocks doesn't change them.
+pub reversed-prefix : (n : ℕ) (X Y : List ℕ) → 16 * n ≤ length X → reversed n (X ++ Y) ≡ reversed n X
+unfolding reversed
+reversed-prefix zero X Y fits = refl
+reversed-prefix (suc n) X Y fits =
+    ap₂ (λ a b. byte_reverse a ++ b) (take-append_of_le 16 X Y (omega fits))
+      (ap (reversed n) (drop-append_of_le 16 X Y (omega fits))
+      ∙ reversed-prefix n (drop 16 X) Y (omega (length-drop 16 X, fits)))
+
+nothing : (l : List ℕ) → length l ≡ 0 → l ≡ []
+nothing [] none = refl
+nothing (x ∷ l) none = absurd (omega none)
+
+-- Whole blocks, and then more
+pub reversed-append : (a b : ℕ) (A B : List ℕ) → length A ≡ 16 * a →
+    reversed (a + b) (A ++ B) ≡ reversed a A ++ reversed b B
+unfolding reversed
+reversed-append zero b A B len =
+    ap₂ (λ n l. reversed n (l ++ B)) {x = 0 + b} {y = b} omega (nothing A (omega len))
+reversed-append (suc a) b A B len =
+    let f : List ℕ = byte_reverse (take 16 A) in
+      ap (λ n. reversed n (A ++ B)) {x = suc a + b} {y = suc (a + b)} omega
+      ∙ ap₂ (λ x r. byte_reverse x ++ r) (take-append_of_le 16 A B (omega len))
+          (ap (reversed (a + b)) (drop-append_of_le 16 A B (omega len))
+          ∙ reversed-append a b (drop 16 A) B (omega (length-drop 16 A, len)))
+      ∙ sym (append_assoc f (reversed a (drop 16 A)) (reversed b B))
+
+pub length-pad : (X : List ℕ) → length (pad X) ≡ 16 * blocks X
+length-pad X =
+    length-append X (replicate (16 * blocks X - length X) 0)
+    ∙ omega (length-replicate {A = ℕ} (16 * blocks X - length X) 0)
+
+pub pad-whole : (X : List ℕ) → length X % 16 ≡ 0 → pad X ≡ X
+unfolding replicate
+pad-whole X whole =
+    ap (λ n. X ++ replicate n 0) {y = 0} (omega whole) ∙ append-nil X
+
+-- The last block of a text that doesn't end with a whole block
+pub last-block : (X : List ℕ) (full rest : ℕ) → full ≡ length X / 16 → rest ≡ length X % 16 → 0 < rest →
+    (blocks X ≡ suc full)
+    × (take 16 (drop (16 * full) (pad X)) ≡ drop (16 * full) X ++ replicate (16 - rest) 0)
+    × (reversed full (pad X) ≡ reversed full X)
+last-block X full rest isf isr some =
+    let Z : List ℕ = replicate (16 * blocks X - length X) 0 in
+    let zeros : Z ≡ replicate (16 - rest) 0 = ap (λ n. replicate n 0) (omega (isf, isr, some)) in
+    let tail : drop (16 * full) (pad X) ≡ drop (16 * full) X ++ replicate (16 - rest) 0 =
+      drop-append_of_le (16 * full) X Z (omega isf) ∙ ap (λ z. drop (16 * full) X ++ z) zeros in
+    let long : length (drop (16 * full) X ++ replicate (16 - rest) 0) ≤ 16 =
+      omega (length-append (drop (16 * full) X) (replicate (16 - rest) 0), length-drop (16 * full) X,
+        length-replicate {A = ℕ} (16 - rest) 0, isf, isr) in
+      (omega (isf, isr, some),
+        ap (take 16) tail ∙ take_of_length-le _ long,
+        reversed-prefix full X Z (omega isf))
+
+-- The zeros of a block that is filled up
+pub filled : (S : List ℕ) (rest : ℕ) → rest ≤ 16 → drop {A = ℕ} rest (replicate 16 0) ≡ replicate (16 - rest) 0
+filled S rest fits = drop-replicate rest 16 0
+
+zeros : (m : ℕ) → of_little_endian (replicate m 0) ≡ 0
+unfolding replicate
+zeros zero = refl
+zeros (suc m) = omega (zeros m)
+
+-- Zeros at the end don't change a number whose least significant byte is first.
+pub of_little_endian-zeros : (N : List ℕ) (m : ℕ) → of_little_endian (N ++ replicate m 0) ≡ of_little_endian N
+of_little_endian-zeros [] m = zeros m
+of_little_endian-zeros (x ∷ N) m = ap (λ v. x + 256 * v) (of_little_endian-zeros N m)
+
+-- What POLYVAL hashes, block by block
+pub input-reversed : (A P L : List ℕ) → length L ≡ 16 →
+    reversed (blocks A) (pad A) ++ reversed (blocks P) (pad P) ++ reversed (blocks L) (pad L)
+      ≡ reversed (length (pad A ++ pad P ++ L) / 16) (pad A ++ pad P ++ L)
+input-reversed A P L sixteen =
+    let a : ℕ = blocks A in
+    let p : ℕ = blocks P in
+    let n : length (pad A ++ pad P ++ L) / 16 ≡ (a + p) + 1 =
+      omega (length-append (pad A ++ pad P) L, length-append (pad A) (pad P), length-pad A, length-pad P, sixteen) in
+    let last : reversed (blocks L) (pad L) ≡ reversed 1 L =
+      ap₂ reversed {x = blocks L} {y = 1} (omega sixteen) (pad-whole L (omega sixteen)) in
+      ap (λ r. reversed a (pad A) ++ reversed p (pad P) ++ r) last
+      ∙ sym
+          (ap (λ m. reversed m (pad A ++ pad P ++ L)) n
+          ∙ reversed-append (a + p) 1 (pad A ++ pad P) L
+              (length-append (pad A) (pad P) ∙ omega (length-pad A, length-pad P))
+          ∙ ap (λ r. r ++ reversed 1 L) (reversed-append a p (pad A) (pad P) (length-pad A)))

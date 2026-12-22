@@ -1,0 +1,29 @@
+-- Copyright 2026 The aes-gcm-siv-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the crate's interface computes, from AES-GCM-SIV of RFC 8452 (`Rattle.gcm_siv.specs.Rfc`), for nonces of 12
+-- bytes and tags of 16.
+
+from Prim.Native.Nat use ℕ, ◌-◌
+from native.Bool use ltb
+from native.List use drop, length, take
+from std.Bool use cond
+from std.List use List, ◌++◌
+from std.Option use Option, none
+
+pub from Rattle.gcm_siv.specs.Internal use Holds, KeySize
+pub from Rattle.gcm_siv.specs.Rfc use A_MAX, C_MAX, P_MAX, crypt, fits_open, fits_seal, opened, tag
+
+-- A sealed message, as `encrypt` gives it: the ciphertext, and then the tag of 16 bytes. `key` is the key-generating
+-- key.
+abbrev pub seal : (key nonce aad plaintext : List ℕ) → List ℕ
+seal key nonce aad plaintext = crypt key nonce (tag key nonce aad plaintext) plaintext ++ tag key nonce aad plaintext
+
+-- What `decrypt` makes of a sealed message: nothing if it is shorter than a tag, if its text or the additional data is
+-- too long, or if the tag is wrong.
+abbrev pub unseal : (key nonce aad sealed : List ℕ) → Option (List ℕ)
+unseal key nonce aad sealed =
+    cond (ltb (length sealed) 16) none
+      (cond (fits_open (take (length sealed - 16) sealed) aad)
+        (opened key nonce aad (take (length sealed - 16) sealed) (drop (length sealed - 16) sealed))
+        none)
