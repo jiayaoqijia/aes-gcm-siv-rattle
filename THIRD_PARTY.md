@@ -15,6 +15,14 @@ Copyright 2019-2026 The RustCrypto Project Developers, under the [MIT](licenses/
 
 `tests/oracle` and `bench/rust` depend on the crate, and `cargo` downloads it. No copy of it is in this repository.
 
+## polyval-rattle
+
+[`gcm_siv/specs/Polyval.antt`](gcm_siv/specs/Polyval.antt) and the files of [`gcm_siv/lemmas`](gcm_siv/lemmas) other
+than `Rfc8452.antt` are copied from [polyval-rattle](https://github.com/jiayaoqijia/polyval-rattle/tree/60f72c0) at commit `60f72c0`, under the GPL-3.0 too: POLYVAL of RFC 8452,
+section 3, and the proof of its Appendix A. Only the module names are changed, and `Polyval.antt` keeps only the
+definitions that POLYVAL needs. Each file names its source. Some came to polyval-rattle from openssl-rattle (the laws of
+GHASH's product, `Times.antt`, and `Checks.antt`) and from leanVM-rattle (`Steps.antt`), which each file also names.
+
 ## openssl-rattle and aes-gcm-rattle
 
 The packages `aes_core`, `aes_sixteen` and `ghash`, with their definitions and proofs, are copied unchanged from

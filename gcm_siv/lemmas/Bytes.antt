@@ -1,0 +1,25 @@
+-- Copyright 2026 The polyval-rattle Authors, from ghash/lemmas/Hash.antt of polyval-rattle at commit 60f72c0
+-- (GPL-3.0-only); only the lemmas on bytes.
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from native.List use drop, get_or, get_or-drop, get_or-eq_default, get_or-take, length, length-take, take
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- Each element is a byte.
+abbrev pub Bytes : List ℕ → Type 0
+Bytes X = (i : ℕ) → get_or X i 0 < 256
+
+pub bytes-drop : (n : ℕ) (X : List ℕ) → Bytes X → Bytes (drop n X)
+bytes-drop n X each i = rw (get_or-drop n X i 0) (each (n + i))
+
+pub bytes-take : (n : ℕ) (X : List ℕ) → Bytes X → Bytes (take n X)
+bytes-take n X each i =
+    let case : (i < n) ⊎ (n ≤ i) = omega in
+    elim case [
+    | inl inside ↦ rw (get_or-take n X i 0 inside) (each i)
+    | inr outside ↦
+        let short : length (take n X) ≤ i = omega (length-take n X, outside) in
+        rw (get_or-eq_default (take n X) 0 short) omega ]

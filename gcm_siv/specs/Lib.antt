@@ -1,9 +1,12 @@
 -- Copyright 2026 The aes-gcm-siv-rattle Authors
 -- SPDX-License-Identifier: GPL-3.0-only
 
--- `Rfc` is the standard. `Internal` has `Holds`, which the contracts of the public functions also name.
+-- `Rfc` is the standard. `Internal` has `Holds`, which the contracts of the public functions also name. `Polyval` is
+-- POLYVAL by section 3 of RFC 8452, and `Lemmas.Rfc8452` proves that `Rfc.polyval` is that one.
 
 pub mod Rfc
 pub mod Internal
+pub mod Lemmas
+pub mod Polyval
 pub from Rfc use *
 pub from Internal use *

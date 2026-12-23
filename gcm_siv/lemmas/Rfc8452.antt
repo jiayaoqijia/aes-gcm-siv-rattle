@@ -1,0 +1,35 @@
+-- Copyright 2026 The aes-gcm-siv-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- `polyval` of `Rfc`, which goes by way of GHASH as Appendix A of RFC 8452 does, is POLYVAL by the RFC's own
+-- definition in section 3, so the tag is the one of RFC 8452 with that POLYVAL.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌/◌
+from Rattle.aes_core.specs.Fips use encrypt
+from Rattle.gcm_siv.specs.Lemmas.AppendixA use appendix-a, reversed
+from Rattle.gcm_siv.specs.Lemmas.Bytes use Bytes
+from Rattle.gcm_siv.specs.Polyval use polyval
+from Rattle.gcm_siv.specs.Rfc use byte_reverse, enc_key, input, mac_key, masked, mulX_GHASH, tag
+from Rattle.gcm_siv.specs.Rfc use polyval as by_ghash, reversed as gcm_siv_reversed
+from Rattle.ghash.specs.Nist use ghash
+from native.List use drop, length, take
+from std.List use List, ◌++◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The reversed blocks of `Rfc` are those of `AppendixA`: the two definitions have the same clauses.
+pub reversed-same : (m : ℕ) (X : List ℕ) → reversed m X ≡ gcm_siv_reversed m X
+unfolding reversed gcm_siv_reversed
+reversed-same zero X = refl
+reversed-same (suc m) X = ap (λ r. byte_reverse (take 16 X) ++ r) (reversed-same m (drop 16 X))
+
+-- POLYVAL by way of GHASH is RFC 8452's POLYVAL, for a key of 16 bytes and bytes to hash.
+pub polyval-is-rfc8452 : (H X : List ℕ) → length H ≡ 16 → Bytes H → Bytes X → by_ghash H X ≡ polyval H X
+polyval-is-rfc8452 H X size bytes_H bytes_X =
+    sym (appendix-a H X size bytes_H bytes_X
+      ∙ ap (λ r. byte_reverse (ghash (mulX_GHASH (byte_reverse H)) r)) (reversed-same (length X / 16) X))
+
+-- So the tag is the one with RFC 8452's own POLYVAL, when the key of POLYVAL is 16 bytes and what it hashes is bytes.
+pub tag-is-rfc8452 : (K N A P : List ℕ) → length (mac_key K N) ≡ 16 → Bytes (mac_key K N) → Bytes (input A P) →
+    tag K N A P ≡ encrypt (enc_key K N) (masked (polyval (mac_key K N) (input A P)) N)
+tag-is-rfc8452 K N A P size bytes_H bytes_X =
+    ap (λ S. encrypt (enc_key K N) (masked S N)) (polyval-is-rfc8452 (mac_key K N) (input A P) size bytes_H bytes_X)
