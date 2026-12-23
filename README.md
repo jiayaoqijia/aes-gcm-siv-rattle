@@ -45,7 +45,9 @@
 > nobody has audited this code for security. The interface may change without notice.
 
 > [!IMPORTANT]
-> **Proved:** everything here, against RFC 8452. **Not proved or measured:** that its timing gives nothing away, or how
+> **Proved:** everything here, against RFC 8452. The tag is the one with RFC 8452's own definition of POLYVAL, in
+> section 3: the code computes POLYVAL through GHASH, as Appendix A allows, and a lemma proves the two the same.
+> **Not proved or measured:** that its timing gives nothing away, or how
 > hard the cipher is to break.
 > **Limits:** keys stay in memory after use, since nothing erases them, and it is 7 to 35 times slower than the Rust
 > crate, which uses the processor's AES instructions.
@@ -176,6 +178,7 @@ definitions on lists of numbers, which follow the standards:
 | [`ghash/specs/Nist.antt`](ghash/specs/Nist.antt) | GHASH, section 6.4 of [NIST SP 800-38D](https://csrc.nist.gov/pubs/sp/800/38/d/final) |
 | [`siv_ctr/specs/Rfc.antt`](siv_ctr/specs/Rfc.antt) | The counter mode of [RFC 8452](https://www.rfc-editor.org/rfc/rfc8452), with its counter of 32 bits in little-endian order |
 | [`gcm_siv/specs/Rfc.antt`](gcm_siv/specs/Rfc.antt) | POLYVAL by Appendix A, the derived keys, sealing and opening of sections 4 and 5 of RFC 8452 |
+| [`gcm_siv/specs/Polyval.antt`](gcm_siv/specs/Polyval.antt) | POLYVAL by section 3 of RFC 8452, with its own product dot(a, b) = a × b × x⁻¹²⁸ |
 | [`aes_gcm_siv/specs/Crate.antt`](aes_gcm_siv/specs/Crate.antt) | What the crate's methods give: the sealed message, and its opening |
 
 The core of the RFC fits in a few lines. `K` is the key-generating key and `N` the nonce:
@@ -232,7 +235,9 @@ runs.
 
 - **The definitions and the contracts.** A proof shows that the code does what they say, not that they say what you
   want. They are the part to review: the contracts in [`aes_gcm_siv/src`](aes_gcm_siv/src), and the definitions
-  above. POLYVAL is defined through GHASH, as Appendix A of the RFC does, and not by its own multiplication.
+  above. POLYVAL is defined through GHASH, as Appendix A of the RFC does, and
+  [`gcm_siv/lemmas/Rfc8452.antt`](gcm_siv/lemmas/Rfc8452.antt) proves that this is POLYVAL by the RFC's own
+  definition in section 3, for a key of 16 bytes: so the definitions to review are those of the RFC itself.
 - **Rattle.** The proof is as good as AnTT's checker, the front end that reads the source, the contracts of the
   standard library, and the model of the processor and of Linux. Rattle's
   [threat model](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/docs/THREAT_MODEL.md)

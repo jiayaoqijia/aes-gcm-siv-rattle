@@ -92,6 +92,14 @@ cipher.decrypt_in_place_detached(&nonce, aad, &mut buf, &tag)?;
 | `encrypt-length key size x` | AES with a key of 16 or 32 bytes gives 16 bytes |
 | `length-tag`, `crypt-twice` | A tag has 16 bytes, and `crypt` with the same tag undoes itself |
 
+`Rattle.gcm_siv.specs.Lemmas.Rfc8452` ties the definitions to RFC 8452's own POLYVAL of section 3, in
+`Rattle.gcm_siv.specs.Polyval`:
+
+| Lemma | Says |
+|:--|:--|
+| `polyval-is-rfc8452 H X size bytes_H bytes_X` | `polyval H X`, through GHASH as Appendix A does, is section 3's POLYVAL, for 16 key bytes |
+| `tag-is-rfc8452 K N A P size bytes_H bytes_X` | The tag is the one with section 3's POLYVAL |
+
 `size` is a `KeySize`: for an array key of 32 bytes, `inr` of its length, which the facts `ranges` give.
 [`example/proofs/Lib.antt`](../../example/proofs/Lib.antt) proves that sealing and then opening gives the text back,
 with `unseal-seal`. To use `opened`, show what `unseal` gives, and then split on it with a lemma by clauses, as

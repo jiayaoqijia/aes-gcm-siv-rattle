@@ -13,7 +13,16 @@ Every part of the library is proved. No part is only tested.
 AEAD_AES_256_GCM_SIV in RFC 8452, section 4, with the AES of FIPS 197 as the block cipher, a nonce of 12 bytes and a tag
 of 16, for every key, nonce, additional data and text that are short enough: a text and additional data of at most
 2^36 bytes each, as in the crate. POLYVAL is defined as Appendix A of the RFC defines it from GHASH, and GHASH as
-NIST SP 800-38D does. The contracts are in [`aes_gcm_siv/src`](aes_gcm_siv/src), and the definitions in the folders
+NIST SP 800-38D does.
+
+**That is the RFC's own POLYVAL.** [`gcm_siv/lemmas/Rfc8452.antt`](gcm_siv/lemmas/Rfc8452.antt) proves
+`polyval-is-rfc8452`: for a key of 16 bytes and bytes to hash, `polyval` of `Rfc.antt` equals POLYVAL as section 3 of
+RFC 8452 defines it, S_j = dot(S_(j-1) + X_j, H) with dot(a, b) = a × b × x⁻¹²⁸ modulo x¹²⁸ + x¹²⁷ + x¹²⁶ + x¹²¹ + 1, in
+[`gcm_siv/specs/Polyval.antt`](gcm_siv/specs/Polyval.antt). `tag-is-rfc8452` carries it to the tag, given that the key
+of POLYVAL is 16 bytes and what it hashes is bytes, which the code's arrays of `u8` are. The proof is Appendix A as a
+theorem, `appendix-a`, copied from [polyval-rattle](https://github.com/jiayaoqijia/polyval-rattle/tree/60f72c0): the standard's product of a and H is dot(a, H × x), shown on
+the powers of x by linearity. `reversed-same` shows in one induction that the blocks reversed in `Rfc.antt` are those
+of the lemma. The contracts are in [`aes_gcm_siv/src`](aes_gcm_siv/src), and the definitions in the folders
 `specs`.
 
 **Opening gives back what was sealed** (`unseal-seal` in

@@ -1,0 +1,14 @@
+-- Copyright 2026 The aes-gcm-siv-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Proofs that other crates may import. `AppendixA` and `Rfc8452` show that `polyval`, which goes by way of GHASH as
+-- Appendix A does, is POLYVAL by RFC 8452's own definition in `Polyval`.
+
+pub mod AppendixA
+pub mod Bytes
+pub mod Checks
+pub mod Linear
+pub mod Rfc8452
+pub mod Standard
+pub mod Steps
+pub mod Times
